@@ -1,0 +1,17 @@
+@* Root component shared by the desktop and web hosts. *@
+@inject HostInfo Host
+
+<header class="app-header">
+    <img src="_content/NekcaCrm.UI/nekca-logo.png" alt="NEKCA" />
+    <span class="title">NEKCA CRM</span>
+    <span class="version">v@(Host.AppVersion)</span>
+</header>
+<main class="page">
+    @if (!Host.IsProduction)
+    {
+        <div class="banner">Development build: test data only.</div>
+    }
+    <h1>NEKCA CRM</h1>
+    <p>Client tracking for NEKCA programs. This is the starter version: it installs and updates through NEKCA Apps,
+        and the client screens come next.</p>
+</main>

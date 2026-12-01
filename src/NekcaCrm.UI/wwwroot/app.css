@@ -1,0 +1,15 @@
+:root { --fg: #1f2a24; --muted: #5b6b62; --accent: #1f5a32; --bg: #f3f5f2; --card: #fff; }
+@media (prefers-color-scheme: dark) {
+  :root { --fg: #e6ece8; --muted: #a3b2a9; --accent: #7cc893; --bg: #151a17; --card: #1e2520; }
+}
+html, body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
+.app-header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: var(--card); border-bottom: 3px solid var(--accent); }
+.app-header img { height: 32px; }
+.app-header .title { font-weight: 600; font-size: 1.1rem; }
+.app-header .version { margin-left: auto; color: var(--muted); font-size: 13px; }
+.page { max-width: 60rem; margin: 24px auto; padding: 0 16px; }
+.page h1 { color: var(--accent); font-size: 1.4rem; }
+.banner { padding: 8px 12px; border-radius: 6px; background: #fff4d6; color: #5c4700; }
+.splash { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-top: 20vh; color: var(--muted); }
+.splash img { height: 64px; }
+#blazor-error-ui { display: none; position: fixed; bottom: 0; left: 0; right: 0; padding: 8px 16px; background: #fde2e2; color: #6b1111; }

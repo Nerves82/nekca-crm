@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <!-- Desktop host: a WPF window that shows the shared Blazor screens through BlazorWebView (WebView2).
+       Same setup as Fuel Intake, so it installs and updates through NEKCA Apps. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- Windows 10 SDK version: WebView2 needs the Windows SDK projection (Microsoft.Windows.SDK.NET.dll). -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>NekcaCrm.Desktop</RootNamespace>
+    <AssemblyName>NekcaCrm</AssemblyName>
+    <!-- Lets the project restore/build on non-Windows machines (CI uses Windows anyway). -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ApplicationIcon>Assets\nekca.ico</ApplicationIcon>
+    <Title>NEKCA CRM</Title>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\nekca.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Wpf" Version="10.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NekcaCrm.UI\NekcaCrm.UI.csproj" />
+    <ProjectReference Include="..\NekcaCrm.Core\NekcaCrm.Core.csproj" />
+  </ItemGroup>
+
+</Project>

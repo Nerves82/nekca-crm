@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Core: data model, business rules and the interfaces the hosts implement. No UI and no Windows-only code,
+       so the desktop app, the web API and the phase 2 web app all share it unchanged. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>NekcaCrm.Core</RootNamespace>
+  </PropertyGroup>
+
+</Project>
