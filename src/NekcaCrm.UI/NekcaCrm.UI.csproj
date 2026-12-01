@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <!-- UI: the screens, as Razor components. Hosted by the desktop app now and the web app later.
+       Screens talk only to Core interfaces, never to Windows or the database directly. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>NekcaCrm.UI</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NekcaCrm.Core\NekcaCrm.Core.csproj" />
+  </ItemGroup>
+
+</Project>
