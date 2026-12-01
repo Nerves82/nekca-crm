@@ -24,10 +24,16 @@ Direct download (testing only): [All releases](https://github.com/Nerves82/nekca
 | `src/NekcaCrm.Core` | Data model, business rules, interfaces. No UI, no Windows code, no database code. |
 | `src/NekcaCrm.UI` | The screens, as Razor components shared by the desktop app and the later web app. |
 | `src/NekcaCrm.Desktop` | Windows host: WPF window showing the UI through BlazorWebView (WebView2). Builds `NekcaCrm.exe`. |
+| `src/NekcaCrm.DevHost` | Browser preview of the screens with made-up data, for checking screens without Windows. |
 | `tests/NekcaCrm.Core.Tests` | Automated tests for Core. |
 
 Planned: `src/NekcaCrm.Api` (ASP.NET web API on Azure App Service, the only thing that talks to Azure SQL) and
 `src/NekcaCrm.Data` (EF Core model and migrations).
+
+## Previewing screens without Windows
+
+`ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/NekcaCrm.DevHost` serves the screens with made-up data
+at a local URL. "Using as" in the header switches between fake staff members to see what each one can see.
 
 ## How releases work
 

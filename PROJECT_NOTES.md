@@ -32,6 +32,26 @@ Full plan: "NEKCA CRM — Development Plan" (Claude doc, Dec 2026). Planned work
   program; audit log of who viewed and changed what.
 - Steve reviews and merges every pull request. CI must be green.
 
+## Contacts, timeline and follow-ups (slice 1, Dec 2026)
+
+From the Dec 1 stakeholder wish list (mapped in the development plan, "Stakeholder wish list"): the need is contact and
+call logging, not a sales CRM.
+
+- **Contacts** are anyone NEKCA deals with: clients, landlords, vendors, partners (`ContactKind`), with an optional
+  organization. Assumed until Steve answers issue #39.
+- **Staff groups** (usually programs) decide who sees a contact: staff see contacts in their groups, admins see all
+  (`Rules.Access`). Staff can only add or remove their own groups on a contact.
+- **Activity timeline**: calls, emails, meetings, office and home visits, notes; newest first; who logged it is
+  recorded by the store, never typed. Calls and emails must say who started them.
+- **Follow-ups**: due date, assignee (must be able to see the contact), mark done. "My follow-ups" lists overdue,
+  today, coming up.
+- **SSN**: masked everywhere; only admins can reveal or see it in the editor (open question #30). Staff editing a
+  contact can type a replacement but never see the number on file.
+- **Left out on purpose**: call recording, email open/click tracking, website visit tracking, drip campaigns, cloud
+  OCR/AI capture of client data.
+- Until the web API exists, the app runs on `InMemoryCrmStore` with `FakeCrmData` (nothing is saved), and "Using as"
+  in the header stands in for sign-in. Both go away when Entra sign-in and the API arrive (Phase 1 and 2).
+
 ## Local data
 
 - Settings and logs: `%LOCALAPPDATA%\NekcaCrm` (shared by all versions, outside the versioned folder NEKCA Apps

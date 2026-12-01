@@ -1,0 +1,116 @@
+@inject CrmSession Session
+
+<button class="link back" @onclick="Cancel">← @(ContactId is null ? "Contacts" : "Back")</button>
+<h1>@(ContactId is null ? "New contact" : "Edit contact")</h1>
+
+@if (missing)
+{
+    <p class="problem">This contact doesn't exist or isn't in your program groups.</p>
+}
+else
+{
+    <div class="card form">
+        <label>Kind
+            <select @bind="kind">
+                @foreach (var k in Enum.GetValues<ContactKind>()) { <option value="@k">@k</option> }
+            </select>
+        </label>
+        <div class="row">
+            <label>First name <input @bind="first" /></label>
+            <label>Last name <input @bind="last" /></label>
+        </div>
+        <label>Organization <input @bind="org" placeholder="Company or agency (optional for clients)" /></label>
+        <div class="row">
+            <label>Phone <input @bind="phone" placeholder="(802) 555-0100" /></label>
+            <label>Email <input @bind="email" /></label>
+        </div>
+        <label>Street <input @bind="street" /></label>
+        <div class="row">
+            <label>Town <input @bind="town" /></label>
+            <label>State <input @bind="state" maxlength="2" /></label>
+            <label>ZIP <input @bind="zip" maxlength="10" /></label>
+        </div>
+        @if (kind == ContactKind.Client)
+        {
+            <div class="row">
+                <label>Date of birth <input type="date" @bind="dob" /></label>
+                <label>SSN <input @bind="ssn" placeholder="@(maskedSsn is null ? "Test numbers start with 000" : $"{maskedSsn} (type a new one to replace it)")" autocomplete="off" /></label>
+            </div>
+        }
+        <fieldset>
+            <legend>Programs that can see this contact</legend>
+            @foreach (var g in Session.Groups)
+            {
+                var allowed = Session.Me.IsAdmin || Session.Me.GroupIds.Contains(g.Id);
+                <label class="check"><input type="checkbox" checked="@groups.Contains(g.Id)" disabled="@(!allowed)"
+                    @onchange="e => Toggle(g.Id, (bool)e.Value!)" /> @g.Name</label>
+            }
+        </fieldset>
+        @if (error is not null) { <p class="problem">@error</p> }
+        <div class="row">
+            <button class="primary" @onclick="Save">Save</button>
+            <button @onclick="Cancel">Cancel</button>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public Guid? ContactId { get; set; }
+    private Contact? original;
+    private bool missing;
+    private ContactKind kind = ContactKind.Client;
+    private string first = "", last = "", org = "", phone = "", email = "", street = "", town = "", state = "VT", zip = "", ssn = "";
+    private DateTime? dob;
+    /// <summary>Set when the SSN on file is hidden from this staff member: the box starts empty and blank keeps it.</summary>
+    private string? maskedSsn;
+    private HashSet<Guid> groups = [];
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (ContactId is { } id)
+        {
+            original = await Session.Store.GetContactAsync(Session.Me, id);
+            if (original is null) { missing = true; return; }
+            (kind, first, last, org) = (original.Kind, original.FirstName, original.LastName, original.Organization ?? "");
+            (phone, email) = (Phone.Format(original.Phone), original.Email ?? "");
+            (street, town, state, zip) = (original.Address.Street, original.Address.Town, original.Address.State, original.Address.Zip);
+            dob = original.DateOfBirth?.ToDateTime(TimeOnly.MinValue);
+            if (original.Ssn is not null && !Access.CanRevealSsn(Session.Me, original)) maskedSsn = Ssn.Mask(original.Ssn);
+            else ssn = original.Ssn is null ? "" : Ssn.Format(original.Ssn) ?? original.Ssn;
+            groups = original.GroupIds.ToHashSet();
+        }
+        else
+        {
+            groups = Session.Me.GroupIds.Take(1).ToHashSet();
+        }
+    }
+
+    private void Toggle(Guid id, bool on)
+    {
+        if (on) groups.Add(id); else groups.Remove(id);
+    }
+
+    private async Task Save()
+    {
+        var c = (original ?? new Contact()) with
+        {
+            Kind = kind, FirstName = first, LastName = last, Organization = org, Phone = phone, Email = email,
+            Address = new Address(street.Trim(), town.Trim(), state.Trim().ToUpperInvariant(), zip.Trim()),
+            DateOfBirth = kind == ContactKind.Client && dob is { } d ? DateOnly.FromDateTime(d) : null,
+            Ssn = kind != ContactKind.Client ? null : maskedSsn is not null && string.IsNullOrWhiteSpace(ssn) ? original!.Ssn : ssn,
+            GroupIds = groups.ToHashSet(),
+        };
+        try
+        {
+            var saved = await Session.Store.SaveContactAsync(Session.Me, c);
+            Session.Show(Screen.Contact, saved.Id);
+        }
+        catch (CrmException ex)
+        {
+            error = ex.Message;
+        }
+    }
+
+    private void Cancel() => Session.Show(ContactId is { } id ? Screen.Contact : Screen.Contacts, ContactId);
+}

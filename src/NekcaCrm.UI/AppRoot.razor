@@ -1,17 +1,57 @@
 @* Root component shared by the desktop and web hosts. *@
+@implements IDisposable
 @inject HostInfo Host
+@inject CrmSession Session
 
 <header class="app-header">
     <img src="_content/NekcaCrm.UI/nekca-logo.png" alt="NEKCA" />
     <span class="title">NEKCA CRM</span>
+    @if (Session.Ready)
+    {
+        <nav>
+            <button class="@(Session.Screen is Screen.Contacts or Screen.Contact or Screen.EditContact ? "active" : "")" @onclick="() => Session.Show(Screen.Contacts)">Contacts</button>
+            <button class="@(Session.Screen == Screen.FollowUps ? "active" : "")" @onclick="() => Session.Show(Screen.FollowUps)">My follow-ups</button>
+        </nav>
+        <label class="acting">
+            Using as
+            <select value="@Session.Me.Id" @onchange="e => Session.ActAs(Guid.Parse((string)e.Value!))">
+                @foreach (var s in Session.Staff)
+                {
+                    <option value="@s.Id">@s.Name@(s.IsAdmin ? " (admin)" : "")</option>
+                }
+            </select>
+        </label>
+    }
     <span class="version">v@(Host.AppVersion)</span>
 </header>
+@if (!Host.IsProduction)
+{
+    <div class="banner dev">Development build: made-up test data only. Changes are not saved when the app closes.</div>
+}
 <main class="page">
-    @if (!Host.IsProduction)
+    @if (!Session.Ready)
     {
-        <div class="banner">Development build: test data only.</div>
+        <p class="note">Loading…</p>
     }
-    <h1>NEKCA CRM</h1>
-    <p>Client tracking for NEKCA programs. This is the starter version: it installs and updates through NEKCA Apps,
-        and the client screens come next.</p>
+    else
+    {
+        @switch (Session.Screen)
+        {
+            case Screen.Contact when Session.ContactId is { } id: <ContactPage @key="(id, Session.Me.Id)" ContactId="id" /> break;
+            case Screen.EditContact: <ContactEditor @key="(Session.ContactId, Session.Me.Id)" ContactId="Session.ContactId" /> break;
+            case Screen.FollowUps: <FollowUpsPage @key="Session.Me.Id" /> break;
+            default: <ContactsPage @key="Session.Me.Id" /> break;
+        }
+    }
 </main>
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        Session.Changed += Refresh;
+        await Session.InitializeAsync();
+    }
+
+    private void Refresh() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Session.Changed -= Refresh;
+}
