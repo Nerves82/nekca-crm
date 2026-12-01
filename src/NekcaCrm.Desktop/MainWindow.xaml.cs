@@ -2,6 +2,9 @@ using System.Reflection;
 using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using NekcaCrm.Core;
+using NekcaCrm.Core.Storage;
+using NekcaCrm.Core.TestData;
+using NekcaCrm.UI.Services;
 using NekcaCrm.Desktop.Hosting;
 
 namespace NekcaCrm.Desktop;
@@ -18,6 +21,10 @@ public partial class MainWindow : Window
         var host = new HostInfo(AppVersion());
         services.AddSingleton(host);
         services.AddSingleton(TimeProvider.System);
+        // Until the web API exists, the app runs on made-up data held in memory (nothing is saved).
+        var store = new InMemoryCrmStore(TimeProvider.System, FakeCrmData.Generate(DateTimeOffset.Now));
+        services.AddSingleton<ICrmStore>(store);
+        services.AddSingleton<CrmSession>();
 
         Resources.Add("services", services.BuildServiceProvider());
         InitializeComponent();

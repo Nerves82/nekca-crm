@@ -1,0 +1,203 @@
+@inject CrmSession Session
+
+@if (contact is null)
+{
+    <p class="problem">This contact doesn't exist or isn't in your program groups.</p>
+    <button class="link" @onclick="() => Session.Show(Screen.Contacts)">Back to contacts</button>
+}
+else
+{
+    <button class="link back" @onclick="() => Session.Show(Screen.Contacts)">← Contacts</button>
+    <div class="toolbar">
+        <h1>@contact.DisplayName</h1>
+        <button @onclick="() => Session.Show(Screen.EditContact, contact.Id)">Edit</button>
+    </div>
+    <div class="columns">
+        <section class="card details">
+            <h2>Details</h2>
+            <dl>
+                <dt>Kind</dt><dd>@contact.Kind</dd>
+                @if (contact.Organization is { } org) { <dt>Organization</dt><dd>@org</dd> }
+                <dt>Phone</dt><dd>@(contact.Phone is null ? "—" : Phone.Format(contact.Phone))</dd>
+                <dt>Email</dt><dd>@(contact.Email ?? "—")</dd>
+                <dt>Address</dt><dd>@(contact.Address.IsEmpty ? "—" : contact.Address.ToString())</dd>
+                @if (contact.DateOfBirth is { } dob) { <dt>Date of birth</dt><dd>@dob.ToString("MM/dd/yyyy")</dd> }
+                @if (contact.Ssn is not null)
+                {
+                    <dt>SSN</dt>
+                    <dd>@(revealed ? Ssn.Format(contact.Ssn) : Ssn.Mask(contact.Ssn))
+                        @if (!revealed && Access.CanRevealSsn(Session.Me, contact))
+                        {
+                            <button class="link" @onclick="() => revealed = true">Show</button>
+                        }
+                    </dd>
+                }
+                <dt>Programs</dt><dd>@string.Join(", ", contact.GroupIds.Select(Session.GroupName).Order())</dd>
+            </dl>
+
+            <h2>Follow-ups</h2>
+            @foreach (var f in followUps)
+            {
+                var status = FollowUpRules.Status(f, Session.Today);
+                <div class="followup @status.ToString().ToLowerInvariant()">
+                    <div><strong>@f.Due.ToString("ddd MMM d")</strong> · @Session.StaffName(f.AssignedTo) <span class="tag">@StatusText(status)</span></div>
+                    <div>@f.Note</div>
+                    @if (!f.IsDone)
+                    {
+                        <button class="link" @onclick="() => Complete(f)">Mark done</button>
+                    }
+                </div>
+            }
+            @if (followUps.Count == 0) { <p class="note">None.</p> }
+            <details class="add">
+                <summary>Add a follow-up</summary>
+                <label>What needs doing <input @bind="newNote" placeholder="e.g. Call back about the delivery date" /></label>
+                <label>Due <input type="date" @bind="newDue" /></label>
+                <label>Who
+                    <select @bind="newAssignee">
+                        @foreach (var s in Session.Staff.Where(s => Access.CanSee(s, contact)))
+                        {
+                            <option value="@s.Id">@s.Name</option>
+                        }
+                    </select>
+                </label>
+                <button class="primary" @onclick="AddFollowUp">Add follow-up</button>
+                @if (followUpError is not null) { <p class="problem">@followUpError</p> }
+            </details>
+        </section>
+
+        <section class="card timeline">
+            <h2>Log an activity</h2>
+            <div class="log-form">
+                <div class="row">
+                    <select @bind="type" aria-label="Type">
+                        @foreach (var t in Enum.GetValues<ActivityType>())
+                        {
+                            <option value="@t">@ActivityRules.Label(t, Direction.None)</option>
+                        }
+                    </select>
+                    @if (type is ActivityType.PhoneCall or ActivityType.Email)
+                    {
+                        <select @bind="direction" aria-label="Direction">
+                            <option value="@Direction.None">Who started it?</option>
+                            <option value="@Direction.Inbound">They contacted us</option>
+                            <option value="@Direction.Outbound">We contacted them</option>
+                        </select>
+                    }
+                    <input type="datetime-local" @bind="occurred" aria-label="When" />
+                </div>
+                <input @bind="summary" placeholder="One-line summary, e.g. Asked when the fuel delivery is coming" aria-label="Summary" />
+                <textarea @bind="details" rows="2" placeholder="Details (optional)" aria-label="Details"></textarea>
+                <div class="row">
+                    <input @bind="outcome" placeholder="Outcome (optional), e.g. Left voicemail" aria-label="Outcome" />
+                    <button class="primary" @onclick="Log">Log it</button>
+                </div>
+                @if (logError is not null) { <p class="problem">@logError</p> }
+            </div>
+
+            <h2>Timeline</h2>
+            @if (timeline.Count == 0) { <p class="note">Nothing logged yet.</p> }
+            <ol class="events">
+                @foreach (var a in timeline)
+                {
+                    <li class="event @a.Type.ToString().ToLowerInvariant()">
+                        <div class="when">@a.OccurredAt.ToLocalTime().ToString("MMM d, yyyy h:mm tt")</div>
+                        <div class="what"><span class="tag">@ActivityRules.Label(a.Type, a.Direction)</span> @a.Summary</div>
+                        @if (a.Details is { Length: > 0 } d) { <div class="details">@d</div> }
+                        <div class="who">@Session.StaffName(a.LoggedBy)@(a.Outcome is { } o ? $" · {o}" : "")</div>
+                    </li>
+                }
+            </ol>
+        </section>
+    </div>
+}
+
+@code {
+    [Parameter] public Guid ContactId { get; set; }
+    private Contact? contact;
+    private IReadOnlyList<Activity> timeline = [];
+    private IReadOnlyList<FollowUp> followUps = [];
+    private bool revealed;
+
+    private ActivityType type = ActivityType.PhoneCall;
+    private Direction direction;
+    private DateTime occurred;
+    private string summary = "", details = "", outcome = "";
+    private string? logError;
+
+    private string newNote = "";
+    private DateTime newDue;
+    private Guid newAssignee;
+    private string? followUpError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        contact = await Session.Store.GetContactAsync(Session.Me, ContactId);
+        occurred = Minute(Session.Now.DateTime);
+        newDue = Session.Today.AddDays(1).ToDateTime(TimeOnly.MinValue);
+        newAssignee = Session.Me.Id;
+        if (contact is not null) await Reload();
+    }
+
+    private static DateTime Minute(DateTime t) => new(t.Year, t.Month, t.Day, t.Hour, t.Minute, 0);
+
+    private async Task Reload()
+    {
+        timeline = await Session.Store.GetTimelineAsync(Session.Me, ContactId);
+        followUps = await Session.Store.GetFollowUpsAsync(Session.Me, ContactId);
+    }
+
+    private async Task Log()
+    {
+        try
+        {
+            var when = new DateTimeOffset(occurred, Session.Now.Offset);
+            await Session.Store.LogActivityAsync(Session.Me, new Activity
+            {
+                ContactId = ContactId, Type = type,
+                Direction = type is ActivityType.PhoneCall or ActivityType.Email ? direction : Direction.None,
+                OccurredAt = when, Summary = summary,
+                Details = string.IsNullOrWhiteSpace(details) ? null : details.Trim(),
+                Outcome = string.IsNullOrWhiteSpace(outcome) ? null : outcome.Trim(),
+            });
+            summary = details = outcome = "";
+            direction = Direction.None;
+            occurred = Minute(Session.Now.DateTime);
+            logError = null;
+            await Reload();
+        }
+        catch (CrmException ex)
+        {
+            logError = ex.Message;
+        }
+    }
+
+    private async Task AddFollowUp()
+    {
+        try
+        {
+            await Session.Store.AddFollowUpAsync(Session.Me, new FollowUp
+            {
+                ContactId = ContactId, AssignedTo = newAssignee, Due = DateOnly.FromDateTime(newDue), Note = newNote,
+            });
+            newNote = "";
+            followUpError = null;
+            await Reload();
+        }
+        catch (CrmException ex)
+        {
+            followUpError = ex.Message;
+        }
+    }
+
+    private async Task Complete(FollowUp f)
+    {
+        await Session.Store.CompleteFollowUpAsync(Session.Me, f.Id);
+        await Reload();
+    }
+
+    private static string StatusText(FollowUpStatus s) => s switch
+    {
+        FollowUpStatus.Overdue => "Overdue", FollowUpStatus.DueToday => "Today", FollowUpStatus.Upcoming => "Upcoming", _ => "Done",
+    };
+}

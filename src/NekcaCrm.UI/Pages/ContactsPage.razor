@@ -1,0 +1,55 @@
+@inject CrmSession Session
+
+<div class="toolbar">
+    <h1>Contacts</h1>
+    <button class="primary" @onclick="() => Session.Show(Screen.EditContact)">New contact</button>
+</div>
+<input class="search" type="search" placeholder="Search by name, organization, phone, town or last 4 of SSN"
+       value="@Session.Query" @oninput="OnSearch" aria-label="Search contacts" />
+
+@if (results is null)
+{
+    <p class="note">Loading…</p>
+}
+else if (results.Count == 0)
+{
+    <p class="note">No contacts match. Only contacts in your program groups are shown.</p>
+}
+else
+{
+    <table class="list">
+        <thead><tr><th>Name</th><th>Kind</th><th>Phone</th><th>Town</th><th>Programs</th></tr></thead>
+        <tbody>
+            @foreach (var c in results.Take(200))
+            {
+                <tr @onclick="() => Session.Show(Screen.Contact, c.Id)" tabindex="0" @onkeydown="e => OnKey(e, c)">
+                    <td class="name">@c.DisplayName@if (c.Organization is { } o && c.DisplayName != o) {<span class="sub">@o</span>}</td>
+                    <td>@c.Kind</td>
+                    <td>@Phone.Format(c.Phone)</td>
+                    <td>@c.Address.Town</td>
+                    <td>@string.Join(", ", c.GroupIds.Select(Session.GroupName).Order())</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    <p class="note">@results.Count contact@(results.Count == 1 ? "" : "s")@(results.Count > 200 ? ", first 200 shown" : "")</p>
+}
+
+@code {
+    private IReadOnlyList<Contact>? results;
+
+    protected override Task OnInitializedAsync() => Load();
+
+    private async Task OnSearch(ChangeEventArgs e)
+    {
+        Session.Query = e.Value as string ?? "";
+        await Load();
+    }
+
+    private void OnKey(KeyboardEventArgs e, Contact c)
+    {
+        if (e.Key == "Enter") Session.Show(Screen.Contact, c.Id);
+    }
+
+    private async Task Load() => results = await Session.Store.SearchContactsAsync(Session.Me, Session.Query);
+}

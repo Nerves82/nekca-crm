@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- Development preview: runs the shared screens in a browser with made-up data (no database, no sign-in).
+       Used to check screens without a Windows machine. Seed of the later web host. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>NekcaCrm.DevHost</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NekcaCrm.UI\NekcaCrm.UI.csproj" />
+    <ProjectReference Include="..\NekcaCrm.Core\NekcaCrm.Core.csproj" />
+  </ItemGroup>
+
+</Project>

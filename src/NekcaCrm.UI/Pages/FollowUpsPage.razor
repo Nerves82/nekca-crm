@@ -1,0 +1,50 @@
+@inject CrmSession Session
+
+<h1>My follow-ups</h1>
+@if (items is null)
+{
+    <p class="note">Loading…</p>
+}
+else if (items.Count == 0)
+{
+    <p class="note">Nothing to follow up. Nice.</p>
+}
+else
+{
+    @foreach (var group in items.GroupBy(x => FollowUpRules.Status(x.FollowUp, Session.Today)).OrderBy(g => g.Key))
+    {
+        <h2 class="@group.Key.ToString().ToLowerInvariant()">@Heading(group.Key) (@group.Count())</h2>
+        <table class="list">
+            <thead><tr><th>Due</th><th>Contact</th><th>What</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var (f, c) in group)
+                {
+                    <tr>
+                        <td>@f.Due.ToString("ddd MMM d")</td>
+                        <td><button class="link" @onclick="() => Session.Show(Screen.Contact, c.Id)">@c.DisplayName</button>
+                            <span class="sub">@Phone.Format(c.Phone)</span></td>
+                        <td>@f.Note</td>
+                        <td><button class="link" @onclick="() => Complete(f)">Mark done</button></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+}
+
+@code {
+    private IReadOnlyList<(FollowUp FollowUp, Contact Contact)>? items;
+
+    protected override async Task OnInitializedAsync() => items = await Session.Store.GetMyFollowUpsAsync(Session.Me);
+
+    private async Task Complete(FollowUp f)
+    {
+        await Session.Store.CompleteFollowUpAsync(Session.Me, f.Id);
+        items = await Session.Store.GetMyFollowUpsAsync(Session.Me);
+    }
+
+    private static string Heading(FollowUpStatus s) => s switch
+    {
+        FollowUpStatus.Overdue => "Overdue", FollowUpStatus.DueToday => "Due today", _ => "Coming up",
+    };
+}
