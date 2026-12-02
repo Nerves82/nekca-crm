@@ -1,0 +1,257 @@
+using System.Text.Json;
+using NekcaCrm.Core;
+using NekcaCrm.Core.Lists;
+using NekcaCrm.Core.Model;
+using NekcaCrm.Core.Storage;
+using NekcaCrm.Core.TestData;
+
+namespace NekcaCrm.Core.Tests;
+
+public class CallListTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 2, 15, 0, 0, TimeSpan.Zero);
+
+    private sealed record Setup(ListCallStore Store, FakeListClient List, FakeCrmData Data, FixedClock Clock, StaffMember Me);
+
+    private static async Task<Setup> Make(bool inProgressChoice = false, Action<FakeListClient>? change = null)
+    {
+        var data = FakeCrmData.Generate(Now);
+        var clock = new FixedClock(Now);
+        var list = new FakeListClient(clock, data, inProgressChoice);
+        change?.Invoke(list);
+        var inner = new InMemoryCrmStore(clock, data with { Calls = [] });
+        var store = new ListCallStore(inner, list, new CallListSettings { UseList = true, ListName = "Phone Log TEST" }, clock);
+        var me = await store.GetSignedInAsync();
+        return new Setup(store, list, data, clock, me!);
+    }
+
+    private static readonly CallFilter All = new() { ClosedDays = 30 };
+
+    [Fact]
+    public async Task The_board_shows_the_lists_calls_with_the_apps_departments()
+    {
+        var s = await Make();
+        Assert.Equal("Robin Frontdesk", s.Me.Name);
+        Assert.True(s.Me.SeesAllCalls);
+        var board = await s.Store.GetBoardAsync(s.Me, All);
+        Assert.Equal(s.List.All.Count, board.Count);
+        var fuel = s.Data.Groups.First(g => g.Name == "Fuel").Id;
+        var fuelRows = s.List.All.Count(i => (string?)i["Department"] == "AA Fuel");
+        Assert.Equal(fuelRows, board.Count(v => v.Call.DepartmentId == fuel));
+        Assert.Contains(await s.Store.GetGroupsAsync(), g => g.Id == fuel && !g.Retired);
+        // the List's choices, under the app's names where they match ("IP/ Canaan" is the app's IP/Canaan)
+        Assert.Equal(["North", "South", "IP/Canaan"], (await s.Store.GetServiceLocationsAsync()).Select(l => l.Name));
+        // callers whose number matches a saved contact show as that contact
+        Assert.Contains(board, v => v.CallerSaved);
+    }
+
+    [Fact]
+    public async Task Logging_a_call_adds_a_row_in_the_lists_words()
+    {
+        var s = await Make();
+        var housing = (await s.Store.GetGroupsAsync()).First(g => g.Name == "Housing");
+        var south = (await s.Store.GetServiceLocationsAsync()).First(l => l.Name == "South");
+        var lee = (await s.Store.GetStaffAsync()).First(x => x.Name == "Lee Sample");
+        var v = await s.Store.LogCallAsync(s.Me, new CallEntry
+        {
+            Phone = "802-555-0177", CallerName = "Testy McFakerson", Town = "Newport", DepartmentId = housing.Id,
+            Reason = "Rent help question", Details = "Behind two months", RequestedStaffId = lee.Id, Status = CallStatus.AttentionNeeded,
+            ServiceLocationId = south.Id, HighImportance = true,
+        });
+        var row = s.List.Item(v.Call.ListId!.Value);
+        Assert.Equal("AA Housing", row["Department"]);
+        Assert.Equal("(802) 555-0177", row["Caller_x0020_Phone_x0020_Number"]);
+        Assert.Equal("Testy McFakerson", row["Name_x0020_of_x0020_Caller"]);
+        Assert.Equal("Rent help question — Behind two months", row["Reason_x0020_for_x0020_Call"]);
+        Assert.Equal("Attention Needed", row["Call_x0020_Status"]);
+        Assert.Equal("South", row["Service_x0020_Location"]);
+        Assert.Equal(true, row["High_x0020_Importance"]);
+        Assert.Equal("13", row["Call_x0020_Answered_x0020_ByLookupId"]); // Robin is the 4th site user
+        Assert.Equal(s.List.Users.First(u => u.Name == "Lee Sample").LookupId.ToString(), row["NEKCA_x0020_Staff_x0020_Caller_x0020_RequestedLookupId"]);
+        Assert.Equal(s.Me.Id, v.Call.AnsweredBy);
+        Assert.False(v.CallerSaved);
+        Assert.Contains(await s.Store.FindCallersAsync(s.Me, "8025550177"), c => c.DisplayName == "McFakerson, Testy");
+    }
+
+    [Fact]
+    public async Task Notes_go_in_follow_up_columns_and_mark_the_call_in_progress()
+    {
+        var s = await Make();
+        var waiting = (await s.Store.GetBoardAsync(s.Me, All)).First(v => v.Call.Status == CallStatus.AttentionNeeded && v.Call.Notes.Count == 0);
+        // without an In Progress choice, a call can't be put in progress without saying what's being done
+        await Assert.ThrowsAsync<CrmException>(() => s.Store.MoveCallAsync(s.Me, waiting.Call.Id, CallStatus.InProgress));
+
+        var after = await s.Store.AddCallNoteAsync(s.Me, waiting.Call.Id, "Left a voicemail");
+        Assert.Equal(CallStatus.InProgress, after.Call.Status);
+        var row = s.List.Item(waiting.Call.ListId!.Value);
+        Assert.Equal("Left a voicemail", row["Follow_x0020_Up_x0020_Note"]);
+        Assert.Equal("Attention Needed", row["Call_x0020_Status"]);
+        Assert.Equal("13", row["Followed_x0020_Up_x0020_ByLookupId"]);
+
+        s.Clock.Now = Now.AddMinutes(30);
+        await s.Store.AddCallNoteAsync(s.Me, waiting.Call.Id, "Spoke with caller,\nappointment set");
+        var again = (await s.Store.GetCallAsync(s.Me, waiting.Call.Id))!;
+        Assert.Equal(2, again.Call.Notes.Count);
+        Assert.Equal("Spoke with caller, appointment set", again.Call.Notes[1].Text);
+        Assert.Equal(s.Me.Id, again.Call.Notes[1].By);
+        Assert.Contains("Robin Frontdesk: Spoke with caller", (string)s.List.Item(waiting.Call.ListId!.Value)["Additional_x0020_Follow_x0020_Up"]!);
+
+        var closed = await s.Store.MoveCallAsync(s.Me, waiting.Call.Id, CallStatus.ClosedFollowUp);
+        Assert.True(closed.Call.IsClosed);
+        Assert.Equal("Closed on Follow Up", s.List.Item(waiting.Call.ListId!.Value)["Call_x0020_Status"]);
+    }
+
+    [Fact]
+    public async Task Closing_needs_a_note_and_an_in_progress_choice_is_used_when_there_is_one()
+    {
+        var s = await Make(inProgressChoice: true);
+        var waiting = (await s.Store.GetBoardAsync(s.Me, All)).First(v => v.Call.Status == CallStatus.AttentionNeeded && v.Call.Notes.Count == 0);
+        await Assert.ThrowsAsync<CrmException>(() => s.Store.MoveCallAsync(s.Me, waiting.Call.Id, CallStatus.ClosedFollowUp));
+        var moved = await s.Store.MoveCallAsync(s.Me, waiting.Call.Id, CallStatus.InProgress);
+        Assert.Equal(CallStatus.InProgress, moved.Call.Status);
+        Assert.Equal("In Progress", s.List.Item(waiting.Call.ListId!.Value)["Call_x0020_Status"]);
+        var done = await s.Store.MoveCallAsync(s.Me, waiting.Call.Id, CallStatus.ClosedFollowUp, "Called back, all set");
+        Assert.Equal("Called back, all set", s.List.Item(waiting.Call.ListId!.Value)["Follow_x0020_Up_x0020_Note"]);
+        Assert.Equal(CallStatus.ClosedFollowUp, done.Call.Status);
+    }
+
+    [Fact]
+    public async Task Changes_made_in_Lists_show_after_a_refresh()
+    {
+        var s = await Make();
+        var first = (await s.Store.GetBoardAsync(s.Me, All))[0];
+        s.List.EditInLists(first.Call.ListId!.Value, "Reason_x0020_for_x0020_Call", "Changed in Lists");
+        // within the refresh window the board uses its copy
+        Assert.NotEqual("Changed in Lists", (await s.Store.GetCallAsync(s.Me, first.Call.Id))!.Call.Reason);
+        s.Clock.Now = Now + ListCallStore.RefreshAfter + TimeSpan.FromSeconds(1);
+        Assert.Equal("Changed in Lists", (await s.Store.GetCallAsync(s.Me, first.Call.Id))!.Call.Reason);
+
+        await s.List.DeleteItemAsync(first.Call.ListId!.Value);
+        s.Clock.Now += ListCallStore.RefreshAfter + TimeSpan.FromSeconds(1);
+        Assert.Null(await s.Store.GetCallAsync(s.Me, first.Call.Id));
+    }
+
+    [Fact]
+    public async Task Undo_deletes_the_row_just_logged()
+    {
+        var s = await Make();
+        var fuel = (await s.Store.GetGroupsAsync()).First(g => g.Name == "Fuel");
+        var v = await s.Store.LogCallAsync(s.Me, new CallEntry { Phone = "8025550166", CallerName = "Fakey Testcase", DepartmentId = fuel.Id, Reason = "Test" });
+        var count = s.List.All.Count;
+        await s.Store.UndoLogCallAsync(s.Me, v.Call.Id);
+        Assert.Equal(count - 1, s.List.All.Count);
+        var old = (await s.Store.GetBoardAsync(s.Me, All))[0];
+        await Assert.ThrowsAsync<CrmException>(() => s.Store.UndoLogCallAsync(s.Me, old.Call.Id));
+    }
+
+    [Fact]
+    public async Task A_list_missing_columns_or_unreachable_says_so_plainly()
+    {
+        var s = await Make(change: l => l.Columns.RemoveAll(c => c.DisplayName == "Call Status"));
+        Assert.Null(s.Me);
+        var ex = await Assert.ThrowsAsync<CrmException>(() => s.Store.GetBoardAsync(new StaffMember { SeesAllCalls = true }, All));
+        Assert.Contains("Call Status", ex.Message);
+        Assert.Contains("Call Status", s.Store.Problem);
+
+        var down = await Make(change: l => l.FailWith = "Couldn't reach Microsoft 365.");
+        Assert.Null(down.Me);
+        Assert.Equal("Couldn't reach Microsoft 365.", down.Store.Problem);
+        Assert.NotEmpty(await down.Store.GetStaffAsync()); // the app still opens on its own data
+    }
+
+    [Fact]
+    public async Task Departments_and_locations_are_changed_in_the_list_not_here()
+    {
+        var s = await Make();
+        await Assert.ThrowsAsync<CrmException>(() => s.Store.SaveServiceLocationAsync(s.Me, new ServiceLocation(Guid.NewGuid(), "East")));
+        await Assert.ThrowsAsync<CrmException>(() => s.Store.RemoveGroupAsync(s.Me, Guid.NewGuid()));
+    }
+
+    [Fact]
+    public void Note_lines_read_back()
+    {
+        var at = new DateTimeOffset(2026, 12, 2, 15, 4, 0, TimeSpan.Zero).ToLocalTime();
+        var line = CallListMap.FormatNote(at, "Pat Example", "Called back");
+        Assert.EndsWith("· Pat Example: Called back", line);
+    }
+
+    [Theory]
+    [InlineData("https://contoso.sharepoint.com/sites/FrontDesk", "contoso.sharepoint.com", "/sites/FrontDesk")]
+    [InlineData("https://contoso.sharepoint.com/sites/FrontDesk/Lists/Phone%20Log/AllItems.aspx", "contoso.sharepoint.com", "/sites/FrontDesk")]
+    [InlineData("https://contoso.sharepoint.com/", "contoso.sharepoint.com", "")]
+    [InlineData("https://contoso-my.sharepoint.com/personal/pat_contoso_org/Lists/Phone%20Log%20TEST/AllItems.aspx", "contoso-my.sharepoint.com", "/personal/pat_contoso_org")]
+    public void Site_addresses_are_understood(string url, string host, string path)
+    {
+        Assert.Equal((host, path), new CallListSettings { SiteUrl = url }.Site());
+    }
+
+    [Fact]
+    public void Settings_problems()
+    {
+        Assert.Empty(new CallListSettings().Problems());
+        var bad = new CallListSettings { UseList = true, SiteUrl = "http://example.com", ClientId = "nope" }.Problems().ToList();
+        Assert.Equal(2, bad.Count);
+        Assert.Contains("sharing link", new CallListSettings { UseList = true, SiteUrl = "https://contoso-my.sharepoint.com/:l:/g/personal/pat/abc", ClientId = Guid.NewGuid().ToString() }.Problems().Single());
+        Assert.Empty(new CallListSettings { UseList = true, SiteUrl = "https://contoso.sharepoint.com/sites/A", ClientId = Guid.NewGuid().ToString() }.Problems());
+        Assert.Contains("https://graph.microsoft.com/Sites.Selected", new CallListSettings().Scopes);
+    }
+
+    [Fact]
+    public void Graph_columns_and_rows_are_read()
+    {
+        using var cols = JsonDocument.Parse("""
+            {"value":[
+              {"name":"Call_x0020_Status","displayName":"Call Status","choice":{"allowTextEntry":false,"choices":["Attention Needed","Closed on Follow Up"]}},
+              {"name":"Reason","displayName":"Reason for Call","text":{"allowMultipleLines":true}},
+              {"name":"Who","displayName":"Call Answered By","personOrGroup":{}},
+              {"name":"VM","displayName":"Originated From a VM","boolean":{}},
+              {"name":"Modified","displayName":"Modified","readOnly":true,"dateTime":{}}
+            ]}
+            """);
+        var c = GraphListClient.ParseColumns(cols.RootElement);
+        Assert.Equal(ListColumnType.Choice, c[0].Type);
+        Assert.Equal(["Attention Needed", "Closed on Follow Up"], c[0].Choices);
+        Assert.Equal(ListColumnType.Note, c[1].Type);
+        Assert.Equal(ListColumnType.Person, c[2].Type);
+        Assert.Equal(ListColumnType.Boolean, c[3].Type);
+        Assert.True(c[4].ReadOnly);
+
+        using var item = JsonDocument.Parse("""
+            {"id":"42","lastModifiedDateTime":"2026-12-02T15:00:00Z",
+             "fields":{"Title":"1001","WhoLookupId":"13","VM":true,"Count":3,"Tags":["a"]}}
+            """);
+        var i = GraphListClient.ParseItem(item.RootElement);
+        Assert.Equal(42, i.Id);
+        Assert.Equal("13", i["WhoLookupId"]);
+        Assert.Equal(true, i["VM"]);
+        Assert.Equal(3.0, i["Count"]);
+        Assert.Null(i["Tags"]);
+        Assert.Equal(new DateTimeOffset(2026, 12, 2, 15, 0, 0, TimeSpan.Zero), i.Modified);
+    }
+}
+
+public class CallListCheckTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 2, 15, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task Test_connection_reports_columns_and_rows()
+    {
+        var list = new FakeListClient(new FixedClock(Now), FakeCrmData.Generate(Now), calls: 12);
+        var check = await CallListCheck.RunAsync(list);
+        Assert.True(check.Ok);
+        Assert.Equal(12, check.Rows);
+        Assert.Equal(16, check.Found.Count);
+        Assert.Contains("Robin Frontdesk", check.SignedInAs);
+
+        list.Columns.RemoveAll(c => c.DisplayName is "Department" or "High Importance");
+        check = await CallListCheck.RunAsync(list);
+        Assert.False(check.Ok);
+        Assert.Equal(["Department"], check.Missing);
+        Assert.Equal(["High Importance"], check.Optional);
+
+        list.FailWith = "Couldn't reach Microsoft 365.";
+        check = await CallListCheck.RunAsync(list);
+        Assert.Equal("Couldn't reach Microsoft 365.", check.Problem);
+    }
+}

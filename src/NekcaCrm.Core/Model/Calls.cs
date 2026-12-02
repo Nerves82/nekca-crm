@@ -105,4 +105,5 @@ public sealed record CallFilter
 }
 
 /// <summary>A call with its caller, as the board and the details panel show it.</summary>
-public sealed record CallView(Call Call, Contact Caller);
+/// <param name="CallerSaved">False when the caller is only a name and number on the call (a Microsoft List row), not a saved contact.</param>
+public sealed record CallView(Call Call, Contact Caller, bool CallerSaved = true);

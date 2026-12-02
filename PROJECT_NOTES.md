@@ -75,6 +75,21 @@ style), not a list table.
 - Call numbers start at 1001; the List's Call ID is kept in `Call.ListId` on import.
 - Not built yet: alerts to the requested staff member (replaces the Power Automate flow), the List import, Teams.
 
+## Call log on a Microsoft List (trial, Dec 2026)
+
+Steve, Dec 2: make the call board a friendlier front end on the phone log Microsoft List, keeping the data in sync;
+test first. Decided: the List is the source of truth during the trial (no copy in SQL, no two-way sync); a test copy
+("Phone Log TEST", made-up rows) first, the real List later; each person signs in with their own Microsoft account
+(delegated Graph); an Entra app registration with Sites.Selected (narrowest) or Sites.ReadWrite.All. Real caller data
+never passes through build sessions: tests and the preview use `FakeListClient`.
+
+- `Lists/ListCallStore` wraps the app's store: calls come from the List (`GraphListClient`, delta feed, refreshed every
+  10 s on demand and every 20 s on the board); everything else is the app's own data.
+- `Lists/CallListMap` finds columns by display name and maps rows both ways (see docs/call-list-trial.md for the table).
+- Settings > Call log source (per computer, `%LOCALAPPDATA%\NekcaCrm\call-list.json`): site, List, client ID,
+  tenant, permission, admin emails, Test connection. Switching needs a restart.
+- Setup steps: [docs/call-list-trial.md](docs/call-list-trial.md).
+
 ## Contact groups (Dec 2026)
 
 Steve, Dec 2: anyone can create a group and add contacts to it; a contact can be in any number of groups; the contact

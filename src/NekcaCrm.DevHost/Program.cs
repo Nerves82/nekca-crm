@@ -1,4 +1,5 @@
 using NekcaCrm.Core;
+using NekcaCrm.Core.Lists;
 using NekcaCrm.Core.Storage;
 using NekcaCrm.Core.TestData;
 using NekcaCrm.DevHost;
@@ -7,7 +8,14 @@ using NekcaCrm.UI.Services;
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 // One shared fake data set for the preview; each browser tab gets its own session (screen, acting staff member).
-builder.Services.AddSingleton<ICrmStore>(new InMemoryCrmStore(TimeProvider.System, FakeCrmData.Generate(DateTimeOffset.Now)));
+// NEKCA_CRM_FAKE_LIST=1 shows the Microsoft List trial against a pretend List (made-up rows, signed in as the front desk).
+var data = FakeCrmData.Generate(DateTimeOffset.Now);
+var fakeList = Environment.GetEnvironmentVariable("NEKCA_CRM_FAKE_LIST") == "1";
+var listSettings = new PreviewListSettings(data, fakeList);
+builder.Services.AddSingleton<ICallListSettingsStore>(listSettings);
+builder.Services.AddSingleton<ICrmStore>(fakeList
+    ? new ListCallStore(new InMemoryCrmStore(TimeProvider.System, data with { Calls = [] }), listSettings.Connect(listSettings.Load()), listSettings.Load(), TimeProvider.System)
+    : new InMemoryCrmStore(TimeProvider.System, data));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(new HostInfo("preview"));
 builder.Services.AddScoped<CrmSession>();
@@ -18,3 +26,17 @@ app.UseAntiforgery();
 app.MapStaticAssets();
 app.MapRazorComponents<HostPage>().AddInteractiveServerRenderMode();
 app.Run();
+
+/// <summary>Call list settings for the preview: kept in memory, and "connecting" gives a pretend List.</summary>
+sealed class PreviewListSettings(FakeCrmData data, bool useList) : ICallListSettingsStore
+{
+    private CallListSettings settings = new()
+    {
+        UseList = useList, SiteUrl = "https://example.sharepoint.com/sites/FrontDesk", ListName = "Phone Log TEST",
+        ClientId = "00000000-0000-0000-0000-000000000001",
+    };
+
+    public CallListSettings Load() => settings;
+    public void Save(CallListSettings s) => settings = s;
+    public IListClient Connect(CallListSettings s) => new FakeListClient(TimeProvider.System, data);
+}

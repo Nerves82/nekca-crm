@@ -30,6 +30,11 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock)
     public Guid? LastDepartmentId { get; set; }
     public Guid? LastLocationId { get; set; }
     public bool Ready { get; private set; }
+    /// <summary>True when the person signed in with Microsoft (List trial); false in the preview's "Using as" mode.</summary>
+    public bool SignedIn { get; private set; }
+    /// <summary>Where the calls come from and what's wrong with reaching them, when the store says.</summary>
+    public string? CallSource => (Store as ISignedInStore)?.Source;
+    public string? CallProblem => (Store as ISignedInStore)?.Problem;
 
     public event Action? Changed;
 
@@ -44,6 +49,13 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock)
         Locations = await Store.GetServiceLocationsAsync();
         Board = await Store.GetBoardSettingsAsync();
         Me = Staff.FirstOrDefault() ?? new StaffMember { Name = "Nobody" };
+        if (Store is ISignedInStore signedIn && await signedIn.GetSignedInAsync() is { } person)
+        {
+            // the Microsoft List trial: you are who you signed in as
+            Me = person;
+            SignedIn = true;
+            CallFilter = new() { MyDepartments = false };
+        }
         Ready = true;
     }
 

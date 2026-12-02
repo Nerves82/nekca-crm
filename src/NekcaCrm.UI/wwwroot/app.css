@@ -164,3 +164,10 @@ table.list tr.picked td { background: var(--soft); }
 .group-chip .x { border: 0; background: none; padding: 0 6px; color: var(--muted); font-size: 15px; line-height: 1; }
 .group-chip .x:hover { color: var(--bad); }
 .group-picker .add-group { flex-basis: 100%; }
+
+/* --- Microsoft List trial --- */
+.problem-banner { background: #fde2e2; color: #6b1111; margin-bottom: 12px; display: flex; gap: 12px; align-items: center; }
+.source { margin: -4px 0 8px; font-size: 13px; }
+.check-list { list-style: none; padding: 0; margin: 6px 0; font-size: 14px; }
+.check-list li::before { content: "✓ "; color: var(--good); font-weight: 700; }
+.check-list li.bad::before { content: "✗ "; color: var(--bad); }
