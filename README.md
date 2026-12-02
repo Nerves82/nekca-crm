@@ -6,6 +6,9 @@ shared across programs, with each program's own form answers attached.
 Staff install and update it through **NEKCA Apps** (the agency's app installer: one place to install, update and roll
 back NEKCA's desktop apps, no admin rights needed), the same way as Fuel Assistance Intake.
 
+It also replaces the Microsoft Lists call log: staff log calls on one screen and work them on a board of cards
+(Attention needed, In progress, Closed).
+
 See [PROJECT_NOTES.md](PROJECT_NOTES.md) for decisions and rules. Feature ideas and planned work live on the GitHub
 Projects board and as issues in this repo.
 

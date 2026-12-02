@@ -15,6 +15,8 @@ public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore
     private readonly Dictionary<Guid, Contact> contacts = [];
     private readonly List<Activity> activities = [];
     private readonly List<FollowUp> followUps = [];
+    private readonly List<ServiceLocation> locations = [];
+    private readonly List<Call> calls = [];
 
     public InMemoryCrmStore(TimeProvider clock, TestData.FakeCrmData data) : this(clock)
     {
@@ -23,6 +25,8 @@ public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore
         foreach (var c in data.Contacts) contacts[c.Id] = c;
         activities.AddRange(data.Activities);
         followUps.AddRange(data.FollowUps);
+        locations.AddRange(data.ServiceLocations);
+        calls.AddRange(data.Calls);
     }
 
     private DateTimeOffset Now => clock.GetLocalNow();
@@ -65,7 +69,8 @@ public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore
         lock (gate)
         {
             Require(me, contactId);
-            return Task.FromResult(ActivityRules.Timeline(activities, contactId));
+            var fromCalls = calls.Where(c => c.ContactId == contactId && CallRules.CanSee(me, c)).Select(AsActivity);
+            return Task.FromResult(ActivityRules.Timeline(activities.Concat(fromCalls), contactId));
         }
     }
 
@@ -129,6 +134,201 @@ public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore
             followUps[i] = followUps[i] with { CompletedAt = Now, CompletedBy = me.Id };
             return Task.FromResult(followUps[i]);
         }
+    }
+
+    // --- call log ---
+
+    /// <summary>A call as it shows on the caller's timeline.</summary>
+    private Activity AsActivity(Call c) => new()
+    {
+        Id = c.Id, ContactId = c.ContactId, Type = ActivityType.PhoneCall, Direction = Direction.Inbound,
+        OccurredAt = c.ReceivedAt, LoggedAt = c.LoggedAt, LoggedBy = c.AnsweredBy,
+        Summary = $"Call #{c.Number} ({groups.FirstOrDefault(g => g.Id == c.DepartmentId)?.Name}): {c.Reason}",
+        Details = c.Notes.Count == 0 ? c.Details : string.Join("\n", new[] { c.Details }.Concat(c.Notes.Select(n => n.Text)).Where(t => !string.IsNullOrWhiteSpace(t))),
+        Outcome = CallRules.Text(c.Status),
+    };
+
+    public Task<IReadOnlyList<ServiceLocation>> GetServiceLocationsAsync()
+    {
+        lock (gate) return Task.FromResult<IReadOnlyList<ServiceLocation>>(locations.ToList());
+    }
+
+    public Task<ServiceLocation> SaveServiceLocationAsync(StaffMember me, ServiceLocation location)
+    {
+        lock (gate)
+        {
+            if (!me.IsAdmin) throw new CrmException("Only admins can change service locations.");
+            var l = location with { Name = location.Name.Trim() };
+            if (l.Name.Length == 0) throw new CrmException("Enter a name.");
+            if (locations.Any(x => x.Id != l.Id && x.Name.Equals(l.Name, StringComparison.OrdinalIgnoreCase)))
+                throw new CrmException($"There is already a location called {l.Name}.");
+            var i = locations.FindIndex(x => x.Id == l.Id);
+            if (i < 0) locations.Add(l); else locations[i] = l;
+            return Task.FromResult(l);
+        }
+    }
+
+    public Task<IReadOnlyList<Contact>> FindCallersAsync(StaffMember me, string phoneTyped)
+    {
+        lock (gate)
+        {
+            var digits = new string((phoneTyped ?? "").Where(char.IsAsciiDigit).ToArray());
+            if (digits.Length == 11 && digits[0] == '1') digits = digits[1..];
+            if (digits.Length < 3) return Task.FromResult<IReadOnlyList<Contact>>([]);
+            var found = contacts.Values
+                .Where(c => c.Phone is { } p && (digits.Length == 10 ? p == digits : p.Contains(digits, StringComparison.Ordinal)))
+                .Where(c => digits.Length == 10 || Access.CanSee(me, c))
+                .OrderBy(c => c.Phone!.StartsWith(digits, StringComparison.Ordinal) ? 0 : 1).ThenBy(c => c.DisplayName)
+                .Take(8).ToList();
+            return Task.FromResult<IReadOnlyList<Contact>>(found);
+        }
+    }
+
+    public Task<CallView> LogCallAsync(StaffMember me, CallEntry entry)
+    {
+        lock (gate)
+        {
+            var problems = CallRules.Problems(entry, Now).ToList();
+            if (groups.All(g => g.Id != entry.DepartmentId) && entry.DepartmentId != Guid.Empty) problems.Add("That department doesn't exist.");
+            if (entry.RequestedStaffId is { } r && staff.All(s => s.Id != r)) problems.Add("That staff member doesn't exist.");
+            if (problems.Count > 0) throw new CrmException(string.Join(" ", problems));
+
+            var phone = Phone.Normalize(entry.Phone);
+            Contact? caller = entry.ContactId is { } id ? contacts.GetValueOrDefault(id)
+                : phone is null ? null : contacts.Values.FirstOrDefault(c => c.Phone == phone);
+            if (entry.ContactId is not null && caller is null) throw new CrmException("That caller doesn't exist.");
+            if (caller is null)
+            {
+                var (first, last) = CallRules.SplitName(entry.CallerName);
+                caller = new Contact
+                {
+                    Kind = ContactKind.Client, FirstName = first, LastName = last, Phone = phone,
+                    Address = new Address(Town: entry.Town.Trim()), GroupIds = new HashSet<Guid> { entry.DepartmentId },
+                    CreatedAt = Now, UpdatedAt = Now,
+                };
+            }
+            else if (!caller.GroupIds.Contains(entry.DepartmentId))
+            {
+                // the department the call is for must be able to open the caller
+                caller = caller with { GroupIds = caller.GroupIds.Append(entry.DepartmentId).ToHashSet(), UpdatedAt = Now };
+            }
+            if (caller.Address.Town.Length == 0 && entry.Town.Trim().Length > 0)
+                caller = caller with { Address = caller.Address with { Town = entry.Town.Trim() } };
+            contacts[caller.Id] = caller;
+
+            var closed = entry.Status == CallStatus.ClosedFirstContact;
+            var call = new Call
+            {
+                Number = calls.Count == 0 ? 1001 : calls.Max(c => c.Number) + 1,
+                ContactId = caller.Id, DepartmentId = entry.DepartmentId, AnsweredBy = me.Id,
+                ReceivedAt = entry.ReceivedAt ?? Now, Reason = entry.Reason.Trim(),
+                Details = string.IsNullOrWhiteSpace(entry.Details) ? null : entry.Details.Trim(),
+                RequestedStaffId = entry.RequestedStaffId, Status = entry.Status, ServiceLocationId = entry.ServiceLocationId,
+                HighImportance = entry.HighImportance, FromVoicemail = entry.FromVoicemail,
+                LoggedAt = Now, UpdatedAt = Now, ClosedAt = closed ? Now : null, ClosedBy = closed ? me.Id : null,
+            };
+            calls.Add(call);
+            return Task.FromResult(new CallView(call, caller));
+        }
+    }
+
+    public Task UndoLogCallAsync(StaffMember me, Guid callId)
+    {
+        lock (gate)
+        {
+            var c = calls.FirstOrDefault(x => x.Id == callId) ?? throw new CrmException("That call doesn't exist.");
+            if (c.AnsweredBy != me.Id || Now - c.LoggedAt > TimeSpan.FromMinutes(2) || c.Notes.Count > 0)
+                throw new CrmException("It's too late to undo this call; add a note to it instead.");
+            calls.Remove(c);
+            return Task.CompletedTask;
+        }
+    }
+
+    public Task<IReadOnlyList<CallView>> GetBoardAsync(StaffMember me, CallFilter filter)
+    {
+        lock (gate)
+        {
+            IReadOnlyList<CallView> list = calls.Where(c => CallRules.CanSee(me, c))
+                .Select(c => new CallView(c, contacts[c.ContactId]))
+                .Where(v => CallRules.Matches(v, filter, me, Now)).ToList();
+            return Task.FromResult(list);
+        }
+    }
+
+    public Task<CallView?> GetCallAsync(StaffMember me, Guid callId)
+    {
+        lock (gate)
+        {
+            var c = calls.FirstOrDefault(x => x.Id == callId);
+            return Task.FromResult(c is not null && CallRules.CanSee(me, c) ? new CallView(c, contacts[c.ContactId]) : null);
+        }
+    }
+
+    public Task<CallView> MoveCallAsync(StaffMember me, Guid callId, CallStatus status, string? note = null)
+    {
+        lock (gate)
+        {
+            var (i, c) = RequireCall(me, callId);
+            if (status == CallStatus.ClosedFollowUp && c.Notes.Count == 0 && string.IsNullOrWhiteSpace(note))
+                throw new CrmException("Add a follow-up note saying what was done before closing the call.");
+            if (!string.IsNullOrWhiteSpace(note)) c = c with { Notes = c.Notes.Append(new CallNote(Guid.NewGuid(), me.Id, Now, note.Trim())).ToList() };
+            var closing = status is CallStatus.ClosedFirstContact or CallStatus.ClosedFollowUp;
+            c = c with
+            {
+                Status = status, UpdatedAt = Now,
+                ClosedAt = closing ? (c.IsClosed ? c.ClosedAt : Now) : null,
+                ClosedBy = closing ? (c.IsClosed ? c.ClosedBy : me.Id) : null,
+            };
+            calls[i] = c;
+            return Task.FromResult(new CallView(c, contacts[c.ContactId]));
+        }
+    }
+
+    public Task<CallView> AddCallNoteAsync(StaffMember me, Guid callId, string text)
+    {
+        lock (gate)
+        {
+            var (i, c) = RequireCall(me, callId);
+            if (string.IsNullOrWhiteSpace(text)) throw new CrmException("Write the note first.");
+            c = c with { Notes = c.Notes.Append(new CallNote(Guid.NewGuid(), me.Id, Now, text.Trim())).ToList(), UpdatedAt = Now };
+            // a note on a waiting call means someone has picked it up
+            if (c.Status == CallStatus.AttentionNeeded) c = c with { Status = CallStatus.InProgress };
+            calls[i] = c;
+            return Task.FromResult(new CallView(c, contacts[c.ContactId]));
+        }
+    }
+
+    public Task<CallView> UpdateCallAsync(StaffMember me, Guid callId, Guid? requestedStaffId, bool highImportance, bool fromVoicemail, Guid? serviceLocationId)
+    {
+        lock (gate)
+        {
+            var (i, c) = RequireCall(me, callId);
+            if (requestedStaffId is { } r && staff.All(s => s.Id != r)) throw new CrmException("That staff member doesn't exist.");
+            c = c with
+            {
+                RequestedStaffId = requestedStaffId, HighImportance = highImportance, FromVoicemail = fromVoicemail,
+                ServiceLocationId = serviceLocationId, UpdatedAt = Now,
+            };
+            calls[i] = c;
+            return Task.FromResult(new CallView(c, contacts[c.ContactId]));
+        }
+    }
+
+    public Task<IReadOnlyList<Call>> GetCallsForContactAsync(StaffMember me, Guid contactId)
+    {
+        lock (gate)
+        {
+            IReadOnlyList<Call> list = calls.Where(c => c.ContactId == contactId && CallRules.CanSee(me, c))
+                .OrderByDescending(c => c.ReceivedAt).ToList();
+            return Task.FromResult(list);
+        }
+    }
+
+    private (int Index, Call Call) RequireCall(StaffMember me, Guid id)
+    {
+        var i = calls.FindIndex(c => c.Id == id);
+        if (i < 0 || !CallRules.CanSee(me, calls[i])) throw new CrmException("That call doesn't exist or isn't in your departments.");
+        return (i, calls[i]);
     }
 
     private Contact? Visible(StaffMember me, Guid id) =>

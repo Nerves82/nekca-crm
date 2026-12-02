@@ -1,0 +1,230 @@
+using NekcaCrm.Core.Model;
+using NekcaCrm.Core.Rules;
+using NekcaCrm.Core.Storage;
+using NekcaCrm.Core.TestData;
+
+namespace NekcaCrm.Core.Tests;
+
+public class DepartmentTests
+{
+    [Theory]
+    [InlineData("AA Fuel", "Fuel")]
+    [InlineData("aa housing", "Housing")]
+    [InlineData("HS", "HS")]
+    [InlineData(" AA FRCLake ", "FRCLake")]
+    [InlineData("AA Weatherization", null)]
+    [InlineData("", null)]
+    public void List_choices_drop_the_AA_prefix(string choice, string? expected) => Assert.Equal(expected, Departments.FromListChoice(choice));
+
+    [Fact]
+    public void There_are_sixteen() => Assert.Equal(16, Departments.All.Distinct().Count());
+}
+
+public class CallRuleTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 2, 15, 0, 0, TimeSpan.Zero);
+
+    [Theory]
+    [InlineData("Riley Testerson", "Riley", "Testerson")]
+    [InlineData("Testerson, Riley", "Riley", "Testerson")]
+    [InlineData("  Mary  Ann  Sampleton ", "Mary Ann", "Sampleton")]
+    [InlineData("Testerson", "", "Testerson")]
+    public void Splits_caller_names(string typed, string first, string last) => Assert.Equal((first, last), CallRules.SplitName(typed));
+
+    [Fact]
+    public void A_new_call_needs_caller_department_and_reason()
+    {
+        var p = CallRules.Problems(new CallEntry { Phone = "555" }, Now);
+        Assert.Contains(p, x => x.Contains("10-digit"));
+        Assert.Contains(p, x => x.Contains("name"));
+        Assert.Contains(p, x => x.Contains("department"));
+        Assert.Contains(p, x => x.Contains("why"));
+        Assert.Empty(CallRules.Problems(new CallEntry { ContactId = Guid.NewGuid(), DepartmentId = Guid.NewGuid(), Reason = "Rent help" }, Now));
+    }
+
+    [Theory]
+    [InlineData(0, "just now")]
+    [InlineData(12, "12m")]
+    [InlineData(180, "3h")]
+    [InlineData(60 * 24, "Yesterday")]
+    public void Ages(int minutesAgo, string expected) => Assert.Equal(expected, CallRules.Age(Now.AddMinutes(-minutesAgo), Now));
+
+    [Fact]
+    public void Lanes_and_order()
+    {
+        Assert.Equal(CallLane.Closed, CallRules.Lane(CallStatus.ClosedFollowUp));
+        Assert.Equal(CallLane.Closed, CallRules.Lane(CallStatus.ClosedFirstContact));
+        var caller = new Contact();
+        var old = new CallView(new Call { ReceivedAt = Now.AddHours(-3) }, caller);
+        var recent = new CallView(new Call { ReceivedAt = Now.AddHours(-1) }, caller);
+        var urgent = new CallView(new Call { ReceivedAt = Now.AddMinutes(-5), HighImportance = true }, caller);
+        Assert.Equal([urgent, old, recent], CallRules.Order(CallLane.AttentionNeeded, [recent, old, urgent]));
+    }
+
+    [Fact]
+    public void Who_sees_a_call()
+    {
+        var fuel = Guid.NewGuid();
+        var lee = new StaffMember { GroupIds = new HashSet<Guid> { Guid.NewGuid() } };
+        var call = new Call { DepartmentId = fuel };
+        Assert.False(CallRules.CanSee(lee, call));
+        Assert.True(CallRules.CanSee(lee, call with { RequestedStaffId = lee.Id }));
+        Assert.True(CallRules.CanSee(lee, call with { AnsweredBy = lee.Id }));
+        Assert.True(CallRules.CanSee(lee with { SeesAllCalls = true }, call));
+        Assert.True(CallRules.CanSee(new StaffMember { GroupIds = new HashSet<Guid> { fuel } }, call));
+    }
+}
+
+public class CallStoreTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 2, 15, 0, 0, TimeSpan.Zero);
+
+    private static (InMemoryCrmStore Store, FakeCrmData Data, FixedClock Clock) Make()
+    {
+        var data = FakeCrmData.Generate(Now);
+        var clock = new FixedClock(Now);
+        return (new InMemoryCrmStore(clock, data), data, clock);
+    }
+
+    private static StaffMember Named(FakeCrmData d, string name) => d.Staff.First(s => s.Name.StartsWith(name));
+    private static Guid Dept(FakeCrmData d, string name) => d.Groups.First(g => g.Name == name).Id;
+
+    [Fact]
+    public void Fake_calls_are_valid()
+    {
+        var d = FakeCrmData.Generate(Now);
+        Assert.Equal(60, d.Calls.Count);
+        Assert.All(d.Calls, c => Assert.Contains(d.Contacts, x => x.Id == c.ContactId));
+        Assert.All(d.Calls.Where(c => c.Status == CallStatus.ClosedFollowUp), c => Assert.NotEmpty(c.Notes));
+        Assert.Equal(d.Calls.Count, d.Calls.Select(c => c.Number).Distinct().Count());
+        Assert.Equal(["North", "South", "IP/Canaan"], d.ServiceLocations.Select(l => l.Name));
+    }
+
+    [Fact]
+    public async Task A_new_caller_becomes_a_contact_in_the_calls_department()
+    {
+        var (store, d, _) = Make();
+        var robin = Named(d, "Robin");
+        var view = await store.LogCallAsync(robin, new CallEntry
+        {
+            Phone = "(802) 555-0199", CallerName = "Rowan Newcaller", Town = "Derby", DepartmentId = Dept(d, "Housing"),
+            Reason = "Rent help question", Status = CallStatus.AttentionNeeded, RequestedStaffId = Named(d, "Lee").Id,
+        });
+        Assert.Equal(("Rowan", "Newcaller", "8025550199", "Derby"), (view.Caller.FirstName, view.Caller.LastName, view.Caller.Phone, view.Caller.Address.Town));
+        Assert.Contains(Dept(d, "Housing"), view.Caller.GroupIds);
+        Assert.Equal(robin.Id, view.Call.AnsweredBy);
+        Assert.Equal(Now, view.Call.ReceivedAt);
+        Assert.Equal(d.Calls.Max(c => c.Number) + 1, view.Call.Number);
+        // Lee (Housing) sees it on the board, For me
+        var lee = Named(d, "Lee");
+        Assert.Contains(await store.GetBoardAsync(lee, new CallFilter { ForMe = true }), v => v.Call.Id == view.Call.Id);
+        // and it's on the caller's timeline
+        Assert.Contains(await store.GetTimelineAsync(lee, view.Caller.Id), a => a.Id == view.Call.Id);
+    }
+
+    [Fact]
+    public async Task A_known_phone_number_reuses_the_caller_and_adds_the_department()
+    {
+        var (store, d, _) = Make();
+        var robin = Named(d, "Robin");
+        var known = d.Contacts.First(c => !c.GroupIds.Contains(Dept(d, "Youth")));
+        var view = await store.LogCallAsync(robin, new CallEntry
+        {
+            Phone = Phone.Format(known.Phone), CallerName = "typed differently", DepartmentId = Dept(d, "Youth"), Reason = "Youth program sign-up",
+        });
+        Assert.Equal(known.Id, view.Caller.Id);
+        Assert.Contains(Dept(d, "Youth"), view.Caller.GroupIds);
+        Assert.Equal(known.FirstName, view.Caller.FirstName);
+    }
+
+    [Fact]
+    public async Task Phone_lookup_shows_partial_matches_only_from_my_departments_but_a_full_number_finds_anyone()
+    {
+        var (store, d, _) = Make();
+        var lee = Named(d, "Lee");
+        var hidden = d.Contacts.First(c => !Access.CanSee(lee, c));
+        Assert.DoesNotContain(await store.FindCallersAsync(lee, hidden.Phone![..7]), c => c.Id == hidden.Id);
+        Assert.Contains(await store.FindCallersAsync(lee, hidden.Phone), c => c.Id == hidden.Id);
+        Assert.Empty(await store.FindCallersAsync(lee, "80"));
+    }
+
+    [Fact]
+    public async Task Closing_on_follow_up_needs_a_note_and_a_note_picks_the_call_up()
+    {
+        var (store, d, _) = Make();
+        var pat = Named(d, "Pat");
+        var call = (await store.LogCallAsync(pat, new CallEntry { Phone = "8025550198", CallerName = "Avery New", DepartmentId = Dept(d, "Fuel"), Reason = "Delivery hasn't come yet", Status = CallStatus.AttentionNeeded })).Call;
+        await Assert.ThrowsAsync<CrmException>(() => store.MoveCallAsync(pat, call.Id, CallStatus.ClosedFollowUp));
+        var noted = await store.AddCallNoteAsync(pat, call.Id, "Called vendor; delivery Friday");
+        Assert.Equal(CallStatus.InProgress, noted.Call.Status);
+        var closed = await store.MoveCallAsync(pat, call.Id, CallStatus.ClosedFollowUp);
+        Assert.Equal(Now, closed.Call.ClosedAt);
+        Assert.Equal(pat.Id, closed.Call.ClosedBy);
+        var reopened = await store.MoveCallAsync(pat, call.Id, CallStatus.AttentionNeeded);
+        Assert.Null(reopened.Call.ClosedAt);
+    }
+
+    [Fact]
+    public async Task Undo_only_right_after_logging_and_only_by_the_logger()
+    {
+        var (store, d, clock) = Make();
+        var pat = Named(d, "Pat");
+        var sam = Named(d, "Sam");
+        var a = (await store.LogCallAsync(pat, new CallEntry { Phone = "8025550197", CallerName = "Quinn New", DepartmentId = Dept(d, "Fuel"), Reason = "Oops" })).Call;
+        await Assert.ThrowsAsync<CrmException>(() => store.UndoLogCallAsync(sam, a.Id));
+        await store.UndoLogCallAsync(pat, a.Id);
+        Assert.Null(await store.GetCallAsync(pat, a.Id));
+        var b = (await store.LogCallAsync(pat, new CallEntry { Phone = "8025550197", CallerName = "Quinn New", DepartmentId = Dept(d, "Fuel"), Reason = "Real" })).Call;
+        clock.Now = Now.AddMinutes(3);
+        await Assert.ThrowsAsync<CrmException>(() => store.UndoLogCallAsync(pat, b.Id));
+    }
+
+    [Fact]
+    public async Task Staff_only_see_calls_they_should()
+    {
+        var (store, d, _) = Make();
+        var lee = Named(d, "Lee");
+        var board = await store.GetBoardAsync(lee, new CallFilter { ClosedDays = 30 });
+        Assert.All(board, v => Assert.True(CallRules.CanSee(lee, v.Call)));
+        var other = d.Calls.First(c => !CallRules.CanSee(lee, c));
+        Assert.Null(await store.GetCallAsync(lee, other.Id));
+        await Assert.ThrowsAsync<CrmException>(() => store.AddCallNoteAsync(lee, other.Id, "x"));
+        var all = await store.GetBoardAsync(Named(d, "Robin"), new CallFilter { ClosedDays = 30 });
+        Assert.Equal(d.Calls.Count, all.Count);
+    }
+
+    [Fact]
+    public async Task Closed_calls_leave_the_board_after_a_week()
+    {
+        var (store, d, _) = Make();
+        var robin = Named(d, "Robin");
+        var board = await store.GetBoardAsync(robin, new CallFilter { ClosedDays = 2 });
+        Assert.All(board.Where(v => v.Call.IsClosed), v => Assert.True(v.Call.ClosedAt >= Now.AddDays(-2)));
+        Assert.All(d.Calls.Where(c => !c.IsClosed), c => Assert.Contains(board, v => v.Call.Id == c.Id));
+    }
+
+    [Fact]
+    public async Task Search_by_phone_name_reason_or_number()
+    {
+        var (store, d, _) = Make();
+        var robin = Named(d, "Robin");
+        var c = d.Calls[^1];
+        var caller = d.Contacts.First(x => x.Id == c.ContactId);
+        foreach (var q in new[] { c.Number.ToString(), caller.Phone![6..], caller.LastName.Length > 0 ? caller.LastName : caller.Organization!, c.Reason[..8] })
+            Assert.Contains(await store.GetBoardAsync(robin, new CallFilter { Search = q, ClosedDays = 30 }), v => v.Call.Id == c.Id);
+    }
+
+    [Fact]
+    public async Task Only_admins_change_service_locations()
+    {
+        var (store, d, _) = Make();
+        await Assert.ThrowsAsync<CrmException>(() => store.SaveServiceLocationAsync(Named(d, "Pat"), new ServiceLocation(Guid.NewGuid(), "East")));
+        var admin = Named(d, "Admin");
+        await store.SaveServiceLocationAsync(admin, new ServiceLocation(Guid.NewGuid(), "East"));
+        await Assert.ThrowsAsync<CrmException>(() => store.SaveServiceLocationAsync(admin, new ServiceLocation(Guid.NewGuid(), "east")));
+        var north = d.ServiceLocations[0];
+        await store.SaveServiceLocationAsync(admin, north with { Retired = true });
+        Assert.Contains(await store.GetServiceLocationsAsync(), l => l.Id == north.Id && l.Retired);
+        Assert.Equal(4, (await store.GetServiceLocationsAsync()).Count);
+    }
+}

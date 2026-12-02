@@ -240,8 +240,8 @@ public class InMemoryStoreTests
     {
         var (store, data) = Make();
         var pat = data.Staff[0];
-        var fuel = data.Groups[0];
-        var housing = data.Groups[2];
+        var fuel = data.Groups.First(g => g.Name == "Fuel");
+        var housing = data.Groups.First(g => g.Name == "Housing");
         var saved = await store.SaveContactAsync(pat, new Contact { FirstName = "Riley", LastName = "Mockridge", Phone = "(802) 555-0177", GroupIds = new HashSet<Guid> { fuel.Id } });
         Assert.Equal("8025550177", saved.Phone);
         Assert.Equal(Now, saved.CreatedAt);

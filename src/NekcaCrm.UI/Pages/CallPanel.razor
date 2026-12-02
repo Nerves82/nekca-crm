@@ -1,0 +1,150 @@
+@inject CrmSession Session
+
+<aside class="side-panel" aria-label="Call details">
+    @if (view is null)
+    {
+        <header><h2>Call</h2><button class="link" @onclick="Close">Close</button></header>
+        <p class="note">This call isn't available.</p>
+    }
+    else
+    {
+        var c = view.Call;
+        <header>
+            <h2>Call #@c.Number</h2>
+            <button class="link" @onclick="Close">Close</button>
+        </header>
+        <div class="status-row">
+            <span class="status @CallRules.Lane(c.Status).ToString().ToLowerInvariant()">@CallRules.Text(c.Status)</span>
+            @if (c.HighImportance) { <span class="status important">High importance</span> }
+        </div>
+        <div class="caller-found">
+            <div><strong>@view.Caller.DisplayName</strong></div>
+            <div>@Phone.Format(view.Caller.Phone)@(view.Caller.Address.Town.Length > 0 ? $" · {view.Caller.Address.Town}" : "")</div>
+            @if (Access.CanSee(Session.Me, view.Caller))
+            {
+                <button class="link" @onclick="() => Session.Show(Screen.Contact, view.Caller.Id)">Open contact</button>
+            }
+        </div>
+        <p class="reason-big">@c.Reason</p>
+        @if (c.Details is { Length: > 0 } d) { <p class="details">@d</p> }
+        <dl>
+            <dt>Received</dt><dd>@c.ReceivedAt.ToLocalTime().ToString("ddd MMM d, h:mm tt")@(c.FromVoicemail ? " (voicemail)" : "")</dd>
+            <dt>Answered by</dt><dd>@Session.StaffName(c.AnsweredBy)</dd>
+            <dt>Department</dt><dd>@Session.GroupName(c.DepartmentId)</dd>
+            @if (c.ClosedAt is { } closedAt) { <dt>Closed</dt><dd>@closedAt.ToLocalTime().ToString("ddd MMM d, h:mm tt") by @Session.StaffName(c.ClosedBy ?? Guid.Empty)</dd> }
+        </dl>
+
+        <button class="link" @onclick="() => editing = !editing">@(editing ? "Hide changes" : "Change who it's for, importance, location")</button>
+        @if (editing)
+        {
+        <div class="edit">
+            <label>Asked for
+                <select @bind="requestedId">
+                    <option value="@Guid.Empty">Nobody in particular</option>
+                    @foreach (var s in Session.Staff) { <option value="@s.Id">@s.Name</option> }
+                </select>
+            </label>
+            <label>Service location
+                <select @bind="locationId">
+                    <option value="@Guid.Empty">—</option>
+                    @foreach (var l in Session.Locations.Where(l => !l.Retired || l.Id == c.ServiceLocationId)) { <option value="@l.Id">@l.Name</option> }
+                </select>
+            </label>
+            <div class="row flags">
+                <label class="check"><input type="checkbox" @bind="important" /> High importance</label>
+                <label class="check"><input type="checkbox" @bind="voicemail" /> From voicemail</label>
+            </div>
+            <button @onclick="SaveChanges">Save changes</button>
+        </div>
+        }
+        @if (c.RequestedStaffId is { } r && !editing) { <p class="note">For @Session.StaffName(r)@(c.ServiceLocationId is not null ? $" · {Session.LocationName(c.ServiceLocationId)}" : "")</p> }
+
+        <h3>Follow-up notes</h3>
+        @if (c.Notes.Count == 0) { <p class="note">None yet.</p> }
+        <ol class="events">
+            @foreach (var n in c.Notes)
+            {
+                <li class="event"><div class="when">@n.At.ToLocalTime().ToString("MMM d, h:mm tt") · @Session.StaffName(n.By)</div><div>@n.Text</div></li>
+            }
+        </ol>
+        <textarea rows="2" @bind="note" @bind:event="oninput" placeholder="What was done? e.g. Called back, left voicemail" aria-label="Follow-up note"></textarea>
+        <div class="row actions">
+            <button @onclick="AddNote" disabled="@string.IsNullOrWhiteSpace(note)">Add note</button>
+            @if (!c.IsClosed)
+            {
+                <button class="primary" @onclick="AddNoteAndClose">@(string.IsNullOrWhiteSpace(note) ? "Close call" : "Add note and close")</button>
+            }
+        </div>
+        <div class="row actions">
+            @if (c.Status != CallStatus.AttentionNeeded) { <button @onclick="() => Move(CallStatus.AttentionNeeded)">Needs attention</button> }
+            @if (c.Status != CallStatus.InProgress) { <button @onclick="() => Move(CallStatus.InProgress)">@(c.IsClosed ? "Reopen" : "I'm on it")</button> }
+        </div>
+        @if (error is not null) { <p class="problem">@error</p> }
+
+        @if (earlier.Count > 0)
+        {
+            <h3>Earlier calls from this caller</h3>
+            <ul class="recent">
+                @foreach (var e in earlier.Take(5))
+                {
+                    <li>@e.ReceivedAt.ToLocalTime().ToString("MMM d") · @Session.GroupName(e.DepartmentId): @e.Reason <span class="sub-inline">(@CallRules.Text(e.Status))</span></li>
+                }
+            </ul>
+        }
+    }
+</aside>
+
+@code {
+    [Parameter] public Guid CallId { get; set; }
+    [Parameter] public EventCallback Changed { get; set; }
+    [Parameter] public EventCallback Close { get; set; }
+
+    private CallView? view;
+    private IReadOnlyList<Call> earlier = [];
+    private string note = "";
+    private string? error;
+    private bool editing, important, voicemail;
+    private Guid requestedId, locationId;
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    private async Task Load()
+    {
+        view = await Session.Store.GetCallAsync(Session.Me, CallId);
+        if (view is null) return;
+        var c = view.Call;
+        (important, voicemail) = (c.HighImportance, c.FromVoicemail);
+        requestedId = c.RequestedStaffId ?? Guid.Empty;
+        locationId = c.ServiceLocationId ?? Guid.Empty;
+        earlier = (await Session.Store.GetCallsForContactAsync(Session.Me, c.ContactId)).Where(x => x.Id != c.Id).ToList();
+    }
+
+    private async Task Run(Func<Task> action)
+    {
+        try
+        {
+            await action();
+            error = null;
+            await Load();
+            await Changed.InvokeAsync();
+        }
+        catch (CrmException ex) { error = ex.Message; }
+    }
+
+    private Task AddNote() => Run(async () => { await Session.Store.AddCallNoteAsync(Session.Me, CallId, note); note = ""; });
+
+    private Task AddNoteAndClose() => Run(async () =>
+    {
+        await Session.Store.MoveCallAsync(Session.Me, CallId, CallStatus.ClosedFollowUp, note);
+        note = "";
+    });
+
+    private Task Move(CallStatus s) => Run(() => Session.Store.MoveCallAsync(Session.Me, CallId, s));
+
+    private Task SaveChanges() => Run(async () =>
+    {
+        await Session.Store.UpdateCallAsync(Session.Me, CallId, requestedId == Guid.Empty ? null : requestedId, important, voicemail,
+            locationId == Guid.Empty ? null : locationId);
+        editing = false;
+    });
+}
