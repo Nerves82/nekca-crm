@@ -3,19 +3,26 @@ using NekcaCrm.Core.Storage;
 
 namespace NekcaCrm.UI.Services;
 
-public enum Screen { Contacts, Contact, EditContact, FollowUps }
+public enum Screen { Calls, Contacts, Contact, EditContact, FollowUps, Settings }
 
 /// <summary>Which screen is showing and who is using the app. One per window.</summary>
 public sealed class CrmSession(ICrmStore store, TimeProvider clock)
 {
     public ICrmStore Store { get; } = store;
     public TimeProvider Clock { get; } = clock;
-    public Screen Screen { get; private set; } = Screen.Contacts;
+    public Screen Screen { get; private set; } = Screen.Calls;
     public Guid? ContactId { get; private set; }
     public string Query { get; set; } = "";
     public StaffMember Me { get; private set; } = new();
     public IReadOnlyList<StaffMember> Staff { get; private set; } = [];
     public IReadOnlyList<StaffGroup> Groups { get; private set; } = [];
+    public IReadOnlyList<ServiceLocation> Locations { get; private set; } = [];
+
+    /// <summary>The call board's filters, kept while the window is open.</summary>
+    public CallFilter CallFilter { get; set; } = new() { MyDepartments = true };
+    /// <summary>The department and location last used on "Log a call", offered first next time.</summary>
+    public Guid? LastDepartmentId { get; set; }
+    public Guid? LastLocationId { get; set; }
     public bool Ready { get; private set; }
 
     public event Action? Changed;
@@ -28,6 +35,7 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock)
         if (Ready) return;
         Staff = await Store.GetStaffAsync();
         Groups = await Store.GetGroupsAsync();
+        Locations = await Store.GetServiceLocationsAsync();
         Me = Staff.FirstOrDefault() ?? new StaffMember { Name = "Nobody" };
         Ready = true;
     }
@@ -36,7 +44,10 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock)
     public void ActAs(Guid staffId)
     {
         Me = Staff.FirstOrDefault(s => s.Id == staffId) ?? Me;
+        LastDepartmentId = null;
+        CallFilter = new() { MyDepartments = !(Me.IsAdmin || Me.SeesAllCalls) };
         if (Screen is Screen.Contact or Screen.EditContact) Show(Screen.Contacts);
+        else if (Screen == Screen.Settings && !Me.IsAdmin) Show(Screen.Calls);
         else Notify();
     }
 
@@ -49,6 +60,21 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock)
 
     public string StaffName(Guid id) => Staff.FirstOrDefault(s => s.Id == id)?.Name ?? "Unknown";
     public string GroupName(Guid id) => Groups.FirstOrDefault(g => g.Id == id)?.Name ?? "Unknown group";
+
+    public async Task ReloadLocationsAsync()
+    {
+        Locations = await Store.GetServiceLocationsAsync();
+        Notify();
+    }
+
+    public string LocationName(Guid? id) => id is { } i ? Locations.FirstOrDefault(l => l.Id == i)?.Name ?? "" : "";
+
+    /// <summary>"Pat E." for cards.</summary>
+    public string ShortName(Guid id)
+    {
+        var parts = StaffName(id).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length < 2 ? StaffName(id) : $"{parts[0]} {parts[^1][0]}.";
+    }
 
     public void Notify() => Changed?.Invoke();
 }

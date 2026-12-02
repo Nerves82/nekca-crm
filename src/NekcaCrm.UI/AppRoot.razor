@@ -9,15 +9,20 @@
     @if (Session.Ready)
     {
         <nav>
+            <button class="@(Session.Screen == Screen.Calls ? "active" : "")" @onclick="() => Session.Show(Screen.Calls)">Calls</button>
             <button class="@(Session.Screen is Screen.Contacts or Screen.Contact or Screen.EditContact ? "active" : "")" @onclick="() => Session.Show(Screen.Contacts)">Contacts</button>
             <button class="@(Session.Screen == Screen.FollowUps ? "active" : "")" @onclick="() => Session.Show(Screen.FollowUps)">My follow-ups</button>
+            @if (Session.Me.IsAdmin)
+            {
+                <button class="@(Session.Screen == Screen.Settings ? "active" : "")" @onclick="() => Session.Show(Screen.Settings)">Settings</button>
+            }
         </nav>
         <label class="acting">
             Using as
             <select value="@Session.Me.Id" @onchange="e => Session.ActAs(Guid.Parse((string)e.Value!))">
                 @foreach (var s in Session.Staff)
                 {
-                    <option value="@s.Id">@s.Name@(s.IsAdmin ? " (admin)" : "")</option>
+                    <option value="@s.Id">@s.Name@(s.IsAdmin ? " (admin)" : s.SeesAllCalls ? " (front desk)" : "")</option>
                 }
             </select>
         </label>
@@ -28,7 +33,7 @@
 {
     <div class="banner dev">Development build: made-up test data only. Changes are not saved when the app closes.</div>
 }
-<main class="page">
+<main class="page @(Session.Screen == Screen.Calls ? "wide" : "")">
     @if (!Session.Ready)
     {
         <p class="note">Loading…</p>
@@ -40,7 +45,9 @@
             case Screen.Contact when Session.ContactId is { } id: <ContactPage @key="(id, Session.Me.Id)" ContactId="id" /> break;
             case Screen.EditContact: <ContactEditor @key="(Session.ContactId, Session.Me.Id)" ContactId="Session.ContactId" /> break;
             case Screen.FollowUps: <FollowUpsPage @key="Session.Me.Id" /> break;
-            default: <ContactsPage @key="Session.Me.Id" /> break;
+            case Screen.Contacts: <ContactsPage @key="Session.Me.Id" /> break;
+            case Screen.Settings: <SettingsPage @key="Session.Me.Id" /> break;
+            default: <CallBoardPage @key="Session.Me.Id" /> break;
         }
     }
 </main>

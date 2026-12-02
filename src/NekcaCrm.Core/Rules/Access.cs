@@ -8,8 +8,9 @@ namespace NekcaCrm.Core.Rules;
 /// </summary>
 public static class Access
 {
+    /// <summary>Admins and front desk (who answer for every department) see every contact; others their departments'.</summary>
     public static bool CanSee(StaffMember staff, Contact contact) =>
-        staff.IsAdmin || contact.GroupIds.Overlaps(staff.GroupIds);
+        staff.IsAdmin || staff.SeesAllCalls || contact.GroupIds.Overlaps(staff.GroupIds);
 
     /// <summary>Full SSNs: admins only for now (open question #30). Every reveal is audited.</summary>
     public static bool CanRevealSsn(StaffMember staff, Contact contact) => staff.IsAdmin && CanSee(staff, contact);

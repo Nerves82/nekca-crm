@@ -28,6 +28,34 @@ public interface ICrmStore
     Task<IReadOnlyList<(FollowUp FollowUp, Contact Contact)>> GetMyFollowUpsAsync(StaffMember me);
     Task<FollowUp> AddFollowUpAsync(StaffMember me, FollowUp followUp);
     Task<FollowUp> CompleteFollowUpAsync(StaffMember me, Guid followUpId);
+
+    // --- call log ---
+
+    Task<IReadOnlyList<ServiceLocation>> GetServiceLocationsAsync();
+    /// <summary>Admins only. Adds or renames/retires a location (locations are never deleted: old calls use them).</summary>
+    Task<ServiceLocation> SaveServiceLocationAsync(StaffMember me, ServiceLocation location);
+
+    /// <summary>
+    /// Callers whose phone number starts with or contains the digits typed (3 or more). A full 10-digit number also
+    /// finds a caller outside <paramref name="me"/>'s departments, so a known caller isn't entered twice.
+    /// </summary>
+    Task<IReadOnlyList<Contact>> FindCallersAsync(StaffMember me, string phoneTyped);
+    /// <summary>
+    /// Saves a call: links it to the chosen caller (or the one with that phone number), creating a contact for a new
+    /// caller, and makes the caller visible to the call's department.
+    /// </summary>
+    Task<CallView> LogCallAsync(StaffMember me, CallEntry entry);
+    /// <summary>Takes back a call just logged by mistake: only by who logged it, within two minutes, before anyone added a note.</summary>
+    Task UndoLogCallAsync(StaffMember me, Guid callId);
+    Task<IReadOnlyList<CallView>> GetBoardAsync(StaffMember me, CallFilter filter);
+    Task<CallView?> GetCallAsync(StaffMember me, Guid callId);
+    /// <summary>Moves a call to another status. Closing on follow-up needs a note unless the call already has one.</summary>
+    Task<CallView> MoveCallAsync(StaffMember me, Guid callId, CallStatus status, string? note = null);
+    Task<CallView> AddCallNoteAsync(StaffMember me, Guid callId, string text);
+    /// <summary>Changes who it's for, importance, voicemail and location (department and caller stay).</summary>
+    Task<CallView> UpdateCallAsync(StaffMember me, Guid callId, Guid? requestedStaffId, bool highImportance, bool fromVoicemail, Guid? serviceLocationId);
+    /// <summary>The caller's calls, newest first.</summary>
+    Task<IReadOnlyList<Call>> GetCallsForContactAsync(StaffMember me, Guid contactId);
 }
 
 /// <summary>Who is using the app. Desktop: chosen at start while there's no sign-in; later from Microsoft Entra.</summary>

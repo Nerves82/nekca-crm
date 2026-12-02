@@ -1,0 +1,174 @@
+@implements IDisposable
+@inject CrmSession Session
+
+<div class="board-toolbar">
+    <button class="primary log-btn" accesskey="n" title="Log a call (Alt+N)" @onclick="OpenLogger">+ Log a call</button>
+    <button class="chip @(Session.CallFilter.ForMe ? "on" : "")" @onclick="ToggleForMe">For me <span class="count">@forMeCount</span></button>
+    <button class="chip @(Session.CallFilter.MyDepartments ? "on" : "")" @onclick="ToggleMine">My departments</button>
+    <select class="chip-select" aria-label="Department" value="@Session.CallFilter.DepartmentId" @onchange="SetDepartment">
+        <option value="">All departments</option>
+        @foreach (var g in Session.Groups) { <option value="@g.Id">@g.Name</option> }
+    </select>
+    <select class="chip-select" aria-label="Service location" value="@Session.CallFilter.ServiceLocationId" @onchange="SetLocation">
+        <option value="">All locations</option>
+        @foreach (var l in Session.Locations.Where(l => !l.Retired)) { <option value="@l.Id">@l.Name</option> }
+    </select>
+    <input class="board-search" type="search" placeholder="Search phone, name, reason or call #" value="@Session.CallFilter.Search"
+           @oninput="SetSearch" aria-label="Search calls" />
+</div>
+
+@if (message is not null)
+{
+    <div class="toast">
+        @message
+        @if (undoId is not null) { <button class="link" @onclick="Undo">Undo</button> }
+        <button class="link" @onclick="() => { message = null; undoId = null; }">Dismiss</button>
+    </div>
+}
+
+<div class="board @(openId is not null || loggerOpen ? "with-panel" : "")">
+    @foreach (var lane in Enum.GetValues<CallLane>())
+    {
+        var cards = CallRules.Order(lane, calls.Where(v => CallRules.Lane(v.Call.Status) == lane)).ToList();
+        <section class="lane @(dropTarget == lane ? "drop" : "")" aria-label="@CallRules.Text(lane)"
+                 @ondragover="() => dropTarget = lane" @ondragover:preventDefault="true"
+                 @ondragleave="() => { if (dropTarget == lane) dropTarget = null; }" @ondrop="() => Drop(lane)">
+            <header><span>@CallRules.Text(lane)</span><span class="count">@cards.Count</span></header>
+            @foreach (var v in cards)
+            {
+                var c = v.Call;
+                <article class="call-card @(c.HighImportance ? "important" : "") @(openId == c.Id ? "open" : "")" draggable="true" tabindex="0"
+                         @ondragstart="() => dragging = v" @ondragend="() => { dragging = null; dropTarget = null; }"
+                         @onclick="() => Open(c.Id)" @onkeydown="e => OnCardKey(e, c.Id)">
+                    <div class="top"><span class="who">@v.Caller.DisplayName</span><span class="age" title="@c.ReceivedAt.ToLocalTime().ToString("g")">@CallRules.Age(c.ReceivedAt, Session.Now)</span></div>
+                    <div class="reason">@c.Reason</div>
+                    <div class="meta">
+                        <span class="dept">@Session.GroupName(c.DepartmentId)</span>
+                        @if (c.RequestedStaffId is { } r) { <span class="for @(r == Session.Me.Id ? "me" : "")">for @(r == Session.Me.Id ? "me" : Session.ShortName(r))</span> }
+                        @if (c.FromVoicemail) { <span class="flag">voicemail</span> }
+                        @if (c.Status == CallStatus.ClosedFirstContact) { <span class="flag">first contact</span> }
+                        @if (c.Notes.Count > 0) { <span class="flag" title="Follow-up notes">@c.Notes.Count note@(c.Notes.Count == 1 ? "" : "s")</span> }
+                    </div>
+                </article>
+            }
+            @if (cards.Count == 0) { <p class="empty">@(lane == CallLane.Closed ? "Nothing closed in the last 7 days." : "Nothing here.")</p> }
+        </section>
+    }
+
+    @if (loggerOpen)
+    {
+        <CallLogger Saved="OnLogged" Cancel="() => loggerOpen = false" />
+    }
+    else if (openId is { } id)
+    {
+        <CallPanel @key="id" CallId="id" Changed="Reload" Close="() => openId = null" />
+    }
+</div>
+
+@if (closing is not null)
+{
+    <div class="dialog-backdrop">
+        <div class="dialog" role="dialog" aria-label="Close call">
+            <h2>Close call #@closing.Call.Number</h2>
+            <p class="note">@closing.Caller.DisplayName: @closing.Call.Reason</p>
+            <label>What was done? @(closing.Call.Notes.Count > 0 ? "(optional)" : "")
+                <textarea rows="3" @bind="closeNote" @bind:event="oninput" placeholder="e.g. Called back, delivery set for Friday"></textarea>
+            </label>
+            @if (closeError is not null) { <p class="problem">@closeError</p> }
+            <div class="row">
+                <button class="primary" @onclick="ConfirmClose">Close call</button>
+                <button @onclick="() => closing = null">Cancel</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private IReadOnlyList<CallView> calls = [];
+    private int forMeCount;
+    private CallView? dragging;
+    private CallLane? dropTarget;
+    private Guid? openId;
+    private bool loggerOpen;
+    private string? message;
+    private Guid? undoId;
+    private CallView? closing;
+    private string closeNote = "";
+    private string? closeError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Session.Changed += OnSessionChanged;
+        await Reload();
+    }
+
+    private void OnSessionChanged() => InvokeAsync(async () => { await Reload(); StateHasChanged(); });
+    public void Dispose() => Session.Changed -= OnSessionChanged;
+
+    private async Task Reload()
+    {
+        calls = await Session.Store.GetBoardAsync(Session.Me, Session.CallFilter);
+        forMeCount = (await Session.Store.GetBoardAsync(Session.Me, new CallFilter { ForMe = true, ClosedDays = 0 }))
+            .Count(v => !v.Call.IsClosed);
+    }
+
+    private async Task Change(CallFilter f) { Session.CallFilter = f; await Reload(); }
+    private Task ToggleForMe() => Change(Session.CallFilter with { ForMe = !Session.CallFilter.ForMe });
+    private Task ToggleMine() => Change(Session.CallFilter with { MyDepartments = !Session.CallFilter.MyDepartments });
+    private Task SetDepartment(ChangeEventArgs e) => Change(Session.CallFilter with { DepartmentId = Guid.TryParse(e.Value as string, out var g) ? g : null });
+    private Task SetLocation(ChangeEventArgs e) => Change(Session.CallFilter with { ServiceLocationId = Guid.TryParse(e.Value as string, out var g) ? g : null });
+    private Task SetSearch(ChangeEventArgs e) => Change(Session.CallFilter with { Search = e.Value as string });
+
+    private void OpenLogger() { loggerOpen = true; openId = null; }
+    private void Open(Guid id) { openId = id; loggerOpen = false; }
+    private void OnCardKey(KeyboardEventArgs e, Guid id) { if (e.Key == "Enter") Open(id); }
+
+    private async Task OnLogged(CallView v)
+    {
+        message = $"Call #{v.Call.Number} from {v.Caller.DisplayName} saved.";
+        undoId = v.Call.Id;
+        await Reload();
+    }
+
+    private async Task Undo()
+    {
+        if (undoId is not { } id) return;
+        try
+        {
+            await Session.Store.UndoLogCallAsync(Session.Me, id);
+            message = "Call taken back.";
+        }
+        catch (CrmException ex) { message = ex.Message; }
+        undoId = null;
+        if (openId == id) openId = null;
+        await Reload();
+    }
+
+    private async Task Drop(CallLane lane)
+    {
+        dropTarget = null;
+        if (dragging is not { } v || CallRules.Lane(v.Call.Status) == lane) return;
+        dragging = null;
+        if (lane == CallLane.Closed)
+        {
+            closing = v;
+            closeNote = "";
+            closeError = null;
+            return;
+        }
+        await Session.Store.MoveCallAsync(Session.Me, v.Call.Id, lane == CallLane.InProgress ? CallStatus.InProgress : CallStatus.AttentionNeeded);
+        await Reload();
+    }
+
+    private async Task ConfirmClose()
+    {
+        if (closing is null) return;
+        try
+        {
+            await Session.Store.MoveCallAsync(Session.Me, closing.Call.Id, CallStatus.ClosedFollowUp, closeNote);
+            closing = null;
+            await Reload();
+        }
+        catch (CrmException ex) { closeError = ex.Message; }
+    }
+}

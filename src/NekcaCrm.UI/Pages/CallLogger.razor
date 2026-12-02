@@ -1,0 +1,190 @@
+@inject CrmSession Session
+
+<aside class="side-panel logger" aria-label="Log a call">
+    <header><h2>Log a call</h2><button class="link" @onclick="Cancel">Close</button></header>
+    <form @onsubmit="Save">
+        <label>Phone
+            <input @ref="phoneBox" @bind="phone" @bind:event="oninput" @bind:after="OnPhone" placeholder="(802) 555-0100" autocomplete="off" inputmode="tel" />
+        </label>
+        @if (caller is not null)
+        {
+            <div class="caller-found">
+                <div><strong>@caller.DisplayName</strong> · @Phone.Format(caller.Phone)@(caller.Address.Town.Length > 0 ? $" · {caller.Address.Town}" : "")</div>
+                @if (recent.Count > 0)
+                {
+                    <ul class="recent">
+                        @foreach (var c in recent.Take(3))
+                        {
+                            <li>@c.ReceivedAt.ToLocalTime().ToString("MMM d") · @Session.GroupName(c.DepartmentId): @c.Reason</li>
+                        }
+                    </ul>
+                }
+                <button type="button" class="link" @onclick="NewCaller">Not them? New caller</button>
+            </div>
+        }
+        else
+        {
+            @if (matches.Count > 0)
+            {
+                <ul class="matches" aria-label="Callers with that number">
+                    @foreach (var m in matches)
+                    {
+                        <li><button type="button" @onclick="() => Pick(m)"><strong>@m.DisplayName</strong> <span class="sub-inline">@Phone.Format(m.Phone) · @m.Address.Town</span></button></li>
+                    }
+                </ul>
+            }
+            <div class="row">
+                <label>Caller's name <input @bind="name" placeholder="First Last" autocomplete="off" /></label>
+                <label>Town <input @bind="town" autocomplete="off" /></label>
+            </div>
+        }
+        <label>Department
+            <select @bind="departmentId">
+                <option value="@Guid.Empty">Choose…</option>
+                @foreach (var g in DepartmentOrder()) { <option value="@g.Id">@g.Name@(Departments.Description(g.Name) is { } d ? $" ({d})" : "")</option> }
+            </select>
+        </label>
+        <label>Why did they call?
+            <input @bind="reason" placeholder="e.g. Delivery hasn't come yet" autocomplete="off" maxlength="200" />
+        </label>
+        <details><summary>Add details</summary><textarea rows="2" @bind="details"></textarea></details>
+        <label>Asked for (optional)
+            <select @bind="requestedId">
+                <option value="@Guid.Empty">Nobody in particular</option>
+                @{ var inDept = Session.Staff.Where(s => s.GroupIds.Contains(departmentId)).ToList(); }
+                @if (inDept.Count > 0)
+                {
+                    <optgroup label="@($"In {Session.GroupName(departmentId)}")">
+                        @foreach (var s in inDept) { <option value="@s.Id">@s.Name</option> }
+                    </optgroup>
+                }
+                <optgroup label="Everyone">
+                    @foreach (var s in Session.Staff.Except(inDept)) { <option value="@s.Id">@s.Name</option> }
+                </optgroup>
+            </select>
+        </label>
+        <div class="segmented" role="radiogroup" aria-label="Status">
+            <button type="button" class="@(status == CallStatus.ClosedFirstContact ? "on" : "")" @onclick="() => status = CallStatus.ClosedFirstContact">Closed on first contact</button>
+            <button type="button" class="@(status == CallStatus.AttentionNeeded ? "on" : "")" @onclick="() => status = CallStatus.AttentionNeeded">Needs attention</button>
+        </div>
+        <div class="row flags">
+            <label class="check"><input type="checkbox" @bind="important" /> High importance</label>
+            <label class="check"><input type="checkbox" @bind="voicemail" /> From voicemail</label>
+        </div>
+        <div class="row">
+            <label>Service location
+                <select @bind="locationId">
+                    <option value="@Guid.Empty">—</option>
+                    @foreach (var l in Session.Locations.Where(l => !l.Retired)) { <option value="@l.Id">@l.Name</option> }
+                </select>
+            </label>
+            <label>When
+                @if (changeTime) { <input type="datetime-local" @bind="receivedAt" /> }
+                else { <button type="button" class="link when" @onclick="() => changeTime = true">Now (change)</button> }
+            </label>
+        </div>
+        @if (error is not null) { <p class="problem">@error</p> }
+        <div class="row">
+            <button type="submit" class="primary">Save call</button>
+            <span class="note">Enter saves</span>
+        </div>
+    </form>
+</aside>
+
+@code {
+    [Parameter] public EventCallback<CallView> Saved { get; set; }
+    [Parameter] public EventCallback Cancel { get; set; }
+
+    private ElementReference phoneBox;
+    private string phone = "", name = "", town = "", reason = "", details = "";
+    private bool important, voicemail, changeTime;
+    private Guid departmentId, requestedId, locationId;
+    private CallStatus status = CallStatus.ClosedFirstContact;
+    private DateTime receivedAt;
+    private Contact? caller;
+    private IReadOnlyList<Contact> matches = [];
+    private IReadOnlyList<Call> recent = [];
+    private string? error;
+    private bool focusPhone = true;
+
+    protected override void OnInitialized() => Reset();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focusPhone)
+        {
+            focusPhone = false;
+            try { await phoneBox.FocusAsync(); } catch (InvalidOperationException) { /* not rendered (prerender) */ }
+        }
+    }
+
+    private void Reset()
+    {
+        phone = name = town = reason = details = "";
+        important = voicemail = changeTime = false;
+        departmentId = Session.LastDepartmentId ?? Session.Me.GroupIds.FirstOrDefault();
+        locationId = Session.LastLocationId ?? Guid.Empty;
+        requestedId = Guid.Empty;
+        status = CallStatus.ClosedFirstContact;
+        receivedAt = Minute(Session.Now.DateTime);
+        caller = null;
+        matches = [];
+        recent = [];
+        error = null;
+        focusPhone = true;
+    }
+
+    private static DateTime Minute(DateTime t) => new(t.Year, t.Month, t.Day, t.Hour, t.Minute, 0);
+
+    /// <summary>The last department used first, then my own, then the rest.</summary>
+    private IEnumerable<StaffGroup> DepartmentOrder() =>
+        Session.Groups.OrderBy(g => g.Id == Session.LastDepartmentId ? 0 : Session.Me.GroupIds.Contains(g.Id) ? 1 : 2).ThenBy(g => g.Name);
+
+    private async Task OnPhone()
+    {
+        caller = null;
+        recent = [];
+        matches = await Session.Store.FindCallersAsync(Session.Me, phone);
+        // a full number that belongs to one caller picks them straight away
+        if (Phone.Normalize(phone) is { } full && matches.Count(m => m.Phone == full) == 1)
+            await Pick(matches.First(m => m.Phone == full));
+    }
+
+    private async Task Pick(Contact c)
+    {
+        caller = c;
+        phone = Phone.Format(c.Phone);
+        matches = [];
+        recent = await Session.Store.GetCallsForContactAsync(Session.Me, c.Id);
+    }
+
+    private void NewCaller()
+    {
+        caller = null;
+        recent = [];
+    }
+
+    private async Task Save()
+    {
+        var entry = new CallEntry
+        {
+            ContactId = caller?.Id, Phone = phone, CallerName = name, Town = town, DepartmentId = departmentId,
+            Reason = reason, Details = details, RequestedStaffId = requestedId == Guid.Empty ? null : requestedId,
+            Status = status, ServiceLocationId = locationId == Guid.Empty ? null : locationId,
+            HighImportance = important, FromVoicemail = voicemail,
+            ReceivedAt = changeTime ? new DateTimeOffset(receivedAt, Session.Now.Offset) : null,
+        };
+        try
+        {
+            var saved = await Session.Store.LogCallAsync(Session.Me, entry);
+            Session.LastDepartmentId = departmentId;
+            Session.LastLocationId = locationId == Guid.Empty ? null : locationId;
+            Reset();
+            await Saved.InvokeAsync(saved);
+        }
+        catch (CrmException ex)
+        {
+            error = ex.Message;
+        }
+    }
+}

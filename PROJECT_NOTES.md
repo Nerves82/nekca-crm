@@ -52,6 +52,29 @@ call logging, not a sales CRM.
 - Until the web API exists, the app runs on `InMemoryCrmStore` with `FakeCrmData` (nothing is saved), and "Using as"
   in the header stands in for sign-in. Both go away when Entra sign-in and the API arrive (Phase 1 and 2).
 
+## Call log (replacing the Microsoft Lists call log, Dec 2026)
+
+Steve's decisions (Dec 2): contacts are clients, landlords, vendors and partner agencies (#39); no SMS (#40); import one
+year of List history later, as a separate one-time step run on a NEKCA machine; the UI is cards in lanes (Jira / DevOps
+style), not a list table.
+
+- **Departments** are the List's 16 "Department" choices without the "AA " prefix (`Model.Departments`); each is a
+  staff group. `Departments.FromListChoice` maps List values for the import.
+- **Statuses**: the List's three (Closed on First Contact, Attention Needed, Closed on Follow Up) plus **In progress**
+  (open question #50; built with the lane as recommended). Board lanes: Attention needed / In progress / Closed.
+- **Logging a call** is one panel: phone first (lookup by phone; a full 10-digit number finds any caller so nobody is
+  entered twice, partial numbers only match contacts you can see), then name/town for new callers, department
+  (remembers the last one), reason, optional details, who they asked for, status, importance, voicemail, service
+  location (remembered), time (defaults to now). Enter saves. Undo for 2 minutes if no notes were added.
+- New callers become contacts; the department is added to the contact's groups. Calls show on the contact timeline.
+- **Who sees a call**: admins, front desk (`StaffMember.SeesAllCalls`), the call's department, the staff member asked
+  for, and whoever answered it (`CallRules.CanSee`). Front desk also sees all contacts (open question #51).
+- **Closing** a call that has no notes needs a note ("Follow Up Note" in the List); notes replace "Followed Up By" and
+  "Additional Follow Up". Adding a note to an Attention needed call moves it to In progress.
+- **Service locations** (North, South, IP/Canaan) are an admin-editable list (Settings); retired ones stay on old calls.
+- Call numbers start at 1001; the List's Call ID is kept in `Call.ListId` on import.
+- Not built yet: alerts to the requested staff member (replaces the Power Automate flow), the List import, Teams.
+
 ## Local data
 
 - Settings and logs: `%LOCALAPPDATA%\NekcaCrm` (shared by all versions, outside the versioned folder NEKCA Apps

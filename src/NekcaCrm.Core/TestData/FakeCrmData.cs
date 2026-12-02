@@ -11,7 +11,9 @@ public sealed record FakeCrmData(
     IReadOnlyList<StaffMember> Staff,
     IReadOnlyList<Contact> Contacts,
     IReadOnlyList<Activity> Activities,
-    IReadOnlyList<FollowUp> FollowUps)
+    IReadOnlyList<FollowUp> FollowUps,
+    IReadOnlyList<ServiceLocation> ServiceLocations,
+    IReadOnlyList<Call> Calls)
 {
     private static readonly string[] First = ["Avery", "Jordan", "Casey", "Riley", "Morgan", "Quinn", "Rowan", "Sage", "Taylor", "Emerson",
         "Harper", "Reese", "Skyler", "Dakota", "Finley", "Hayden", "Jamie", "Kendall", "Logan", "Parker"];
@@ -24,32 +26,54 @@ public sealed record FakeCrmData(
         "Asked about electric disconnect notice", "Scheduled intake appointment", "Explained what documents to bring"];
     private static readonly string[] PartnerSummaries = ["Confirmed delivery for a client", "Sent purchase order", "Asked about payment status",
         "Discussed rent arrears for a tenant", "Updated price per gallon"];
+    private static readonly string[] CallReasons = ["Delivery hasn't come yet", "Needs a call back", "Asked about Head Start spots",
+        "Waiting on landlord letter", "Tax help appointment", "Food shelf hours", "Question about application status",
+        "Disconnect notice from electric company", "Wants to drop off documents", "Asked for case manager",
+        "Youth program sign-up", "Rent help question"];
+    /// <summary>Reasons that fit a department, so the made-up board reads sensibly.</summary>
+    private static readonly Dictionary<string, string[]> ReasonsByDepartment = new()
+    {
+        ["Fuel"] = ["Delivery hasn't come yet", "Question about application status", "Disconnect notice from electric company", "Needs a call back"],
+        ["Housing"] = ["Waiting on landlord letter", "Rent help question", "Wants to drop off documents", "Asked for case manager"],
+        ["Economic"] = ["Tax help appointment", "Asked for case manager", "Needs a call back"],
+        ["Food"] = ["Food shelf hours", "Needs a call back"],
+        ["Youth"] = ["Youth program sign-up", "Needs a call back"],
+        ["HS"] = ["Asked about Head Start spots", "Wants to drop off documents"],
+        ["HSCen"] = ["Asked about Head Start spots"],
+        ["HSLyn"] = ["Asked about Head Start spots"],
+    };
+    private static readonly string[] CallNotes = ["Called back, left voicemail", "Spoke with caller, appointment set",
+        "Sent application by mail", "Vendor confirmed delivery for Friday", "Referred to Housing"];
     private static readonly string[] FollowUpNotes = ["Call back about the delivery date", "Check that the pay stub came in",
         "Confirm the appointment", "Ask the vendor for the delivery ticket", "Send the application packet"];
 
     /// <summary>The same data every time for a given seed. Dates are relative to <paramref name="now"/>.</summary>
-    public static FakeCrmData Generate(DateTimeOffset now, int seed = 1, int contactCount = 40)
+    public static FakeCrmData Generate(DateTimeOffset now, int seed = 1, int contactCount = 40, int callCount = 60)
     {
         var r = new Random(seed);
         Guid Id() { var b = new byte[16]; r.NextBytes(b); b[7] = (byte)((b[7] & 0x0F) | 0x40); b[8] = (byte)((b[8] & 0x3F) | 0x80); return new Guid(b); }
 
-        var fuel = new StaffGroup(Id(), "Crisis Fuel");
-        var weather = new StaffGroup(Id(), "Weatherization");
-        var housing = new StaffGroup(Id(), "Housing");
-        StaffGroup[] groups = [fuel, weather, housing];
+        var groups = Departments.All.Select(d => new StaffGroup(Id(), d)).ToArray();
+        StaffGroup G(string name) => groups.First(g => g.Name == name);
+        var fuel = G("Fuel");
+        var housing = G("Housing");
         StaffMember[] staff =
         [
             new() { Id = Id(), Name = "Pat Example", Email = "pat@example.org", GroupIds = new HashSet<Guid> { fuel.Id } },
-            new() { Id = Id(), Name = "Sam Placeholder", Email = "sam@example.org", GroupIds = new HashSet<Guid> { fuel.Id, weather.Id } },
+            new() { Id = Id(), Name = "Sam Placeholder", Email = "sam@example.org", GroupIds = new HashSet<Guid> { fuel.Id, G("Economic").Id } },
             new() { Id = Id(), Name = "Lee Sample", Email = "lee@example.org", GroupIds = new HashSet<Guid> { housing.Id } },
+            new() { Id = Id(), Name = "Robin Frontdesk", Email = "robin@example.org", GroupIds = new HashSet<Guid> { G("Admin").Id }, SeesAllCalls = true },
+            new() { Id = Id(), Name = "Kai Headstart", Email = "kai@example.org", GroupIds = new HashSet<Guid> { G("HS").Id, G("HSCen").Id, G("HSLyn").Id } },
             new() { Id = Id(), Name = "Admin Tester", Email = "admin@example.org", IsAdmin = true },
         ];
+        // departments callers mostly ask for
+        StaffGroup[] busy = [fuel, fuel, fuel, housing, housing, G("Food"), G("Economic"), G("HS"), G("Outreach"), G("Youth")];
 
         var contacts = new List<Contact>();
         for (var i = 0; i < contactCount; i++)
         {
             var kind = i % 10 == 9 ? ContactKind.Landlord : i % 10 == 8 ? ContactKind.Vendor : ContactKind.Client;
-            var inGroups = new HashSet<Guid> { groups[r.Next(groups.Length)].Id };
+            var inGroups = new HashSet<Guid> { busy[r.Next(busy.Length)].Id };
             if (r.Next(4) == 0) inGroups.Add(fuel.Id);
             var first = First[r.Next(First.Length)];
             var last = Last[r.Next(Last.Length)];
@@ -102,6 +126,44 @@ public sealed record FakeCrmData(
                 });
             }
         }
-        return new FakeCrmData(groups, staff, contacts, activities, followUps);
+        ServiceLocation[] locations = [new(Id(), "North"), new(Id(), "South"), new(Id(), "IP/Canaan")];
+        var calls = new List<Call>();
+        var number = 1001;
+        var callers = contacts.Where(c => c.Phone is not null).ToList();
+        for (var i = 0; i < callCount; i++)
+        {
+            var caller = callers[r.Next(callers.Count)];
+            var dept = groups.First(g => g.Id == caller.GroupIds.First());
+            var at = now.AddMinutes(-r.Next(5, 7 * 24 * 60));
+            var answered = staff[r.Next(staff.Length)];
+            var inDept = staff.Where(s => s.GroupIds.Contains(dept.Id)).ToList();
+            var requested = inDept.Count > 0 && r.Next(3) > 0 ? inDept[r.Next(inDept.Count)].Id : (Guid?)null;
+            var age = now - at;
+            // recent calls are often still open; a few older ones are still waiting (overdue)
+            var status = age < TimeSpan.FromDays(1) ? (CallStatus)r.Next(0, 3)
+                : r.Next(8) == 0 ? CallStatus.AttentionNeeded
+                : r.Next(5) == 0 ? CallStatus.InProgress : (CallStatus)r.Next(2, 4);
+            var notes = new List<CallNote>();
+            if (status is CallStatus.InProgress or CallStatus.ClosedFollowUp)
+                notes.Add(new CallNote(Id(), requested ?? answered.Id, at.AddMinutes(r.Next(10, 120)), CallNotes[r.Next(CallNotes.Length)]));
+            var closedAt = status switch
+            {
+                CallStatus.ClosedFirstContact => at.AddMinutes(r.Next(1, 5)),
+                CallStatus.ClosedFollowUp => notes[0].At,
+                _ => (DateTimeOffset?)null,
+            };
+            calls.Add(new Call
+            {
+                Id = Id(), Number = number++, ContactId = caller.Id, DepartmentId = dept.Id, AnsweredBy = answered.Id,
+                ReceivedAt = at, LoggedAt = at.AddMinutes(1), UpdatedAt = closedAt ?? at.AddMinutes(1),
+                Reason = ReasonsByDepartment.TryGetValue(dept.Name, out var fit) ? fit[r.Next(fit.Length)] : CallReasons[r.Next(CallReasons.Length)], RequestedStaffId = requested, Status = status,
+                ServiceLocationId = locations[r.Next(locations.Length)].Id, HighImportance = r.Next(8) == 0,
+                FromVoicemail = r.Next(5) == 0, Notes = notes,
+                ClosedAt = closedAt, ClosedBy = closedAt is null ? null : (requested ?? answered.Id),
+            });
+        }
+        calls.Sort((a, b) => a.ReceivedAt.CompareTo(b.ReceivedAt));
+        calls = calls.Select((c, i) => c with { Number = 1001 + i }).ToList();
+        return new FakeCrmData(groups, staff, contacts, activities, followUps, locations, calls);
     }
 }

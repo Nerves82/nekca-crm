@@ -1,0 +1,59 @@
+@inject CrmSession Session
+
+<h1>Settings</h1>
+@if (!Session.Me.IsAdmin)
+{
+    <p class="note">Only admins can change settings.</p>
+}
+else
+{
+    <section class="card form">
+        <h2>Service locations</h2>
+        <p class="note">Shown on "Log a call". A retired location stays on the calls that used it but isn't offered for new ones.</p>
+        <ul class="plain">
+            @foreach (var l in Session.Locations)
+            {
+                <li class="row">
+                    @if (renaming == l.Id)
+                    {
+                        <input @bind="renameTo" aria-label="New name" />
+                        <button class="primary" @onclick="() => Save(l with { Name = renameTo })">Save</button>
+                        <button @onclick="() => renaming = null">Cancel</button>
+                    }
+                    else
+                    {
+                        <span class="@(l.Retired ? "retired" : "")">@l.Name@(l.Retired ? " (retired)" : "")</span>
+                        <button class="link" @onclick="() => { renaming = l.Id; renameTo = l.Name; }">Rename</button>
+                        <button class="link" @onclick="() => Save(l with { Retired = !l.Retired })">@(l.Retired ? "Bring back" : "Retire")</button>
+                    }
+                </li>
+            }
+        </ul>
+        <div class="row">
+            <input @bind="newName" placeholder="New location name" aria-label="New location name" />
+            <button class="primary" @onclick="Add">Add location</button>
+        </div>
+        @if (error is not null) { <p class="problem">@error</p> }
+    </section>
+}
+
+@code {
+    private string newName = "", renameTo = "";
+    private Guid? renaming;
+    private string? error;
+
+    private Task Add() => Save(new ServiceLocation(Guid.NewGuid(), newName), clear: true);
+
+    private async Task Save(ServiceLocation l, bool clear = false)
+    {
+        try
+        {
+            await Session.Store.SaveServiceLocationAsync(Session.Me, l);
+            await Session.ReloadLocationsAsync();
+            error = null;
+            renaming = null;
+            if (clear) newName = "";
+        }
+        catch (CrmException ex) { error = ex.Message; }
+    }
+}
