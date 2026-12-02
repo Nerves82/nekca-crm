@@ -4,8 +4,83 @@
     <h1>Contacts</h1>
     <button class="primary" @onclick="() => Session.Show(Screen.EditContact)">New contact</button>
 </div>
+
+<nav class="group-filter" aria-label="Contact groups">
+    <button class="chip @(Session.ContactGroupFilter is null ? "on" : "")" @onclick="() => Filter(null)">All contacts</button>
+    @foreach (var g in groups)
+    {
+        <button class="chip @(Session.ContactGroupFilter == g.Group.Id ? "on" : "")" @onclick="() => Filter(g.Group.Id)">
+            @g.Group.Name <span class="count">@g.Members</span>
+        </button>
+    }
+    @if (creating)
+    {
+        <form class="inline-form" @onsubmit="Create">
+            <input @bind="newName" placeholder="Group name" aria-label="New group name" autofocus />
+            <button type="submit" class="primary">Create</button>
+            <button type="button" @onclick="() => { creating = false; error = null; }">Cancel</button>
+        </form>
+    }
+    else
+    {
+        <button class="chip new" @onclick="() => creating = true">+ New group</button>
+    }
+</nav>
+
+@if (Current is { } cur)
+{
+    <div class="group-bar">
+        @if (renaming)
+        {
+            <form class="inline-form" @onsubmit="Rename">
+                <input @bind="renameTo" aria-label="New name for the group" autofocus />
+                <button type="submit" class="primary">Save</button>
+                <button type="button" @onclick="() => renaming = false">Cancel</button>
+            </form>
+        }
+        else
+        {
+            <strong>@cur.Group.Name</strong>
+            <span class="note">made by @Session.StaffName(cur.Group.CreatedBy) on @cur.Group.CreatedAt.ToLocalTime().ToString("MMM d")</span>
+            @if (CanManage(cur.Group))
+            {
+                <button class="link" @onclick="() => { renaming = true; renameTo = cur.Group.Name; }">Rename</button>
+                @if (confirmDelete)
+                {
+                    <span>Delete the group? The contacts stay.</span>
+                    <button class="link danger" @onclick="Delete">Yes, delete</button>
+                    <button class="link" @onclick="() => confirmDelete = false">No</button>
+                }
+                else
+                {
+                    <button class="link" @onclick="() => confirmDelete = true">Delete group</button>
+                }
+            }
+        }
+    </div>
+}
+@if (error is not null) { <p class="problem">@error</p> }
+@if (message is not null) { <p class="toast">@message</p> }
+
 <input class="search" type="search" placeholder="Search by name, organization, phone, town or last 4 of SSN"
        value="@Session.Query" @oninput="OnSearch" aria-label="Search contacts" />
+
+@if (selected.Count > 0)
+{
+    <div class="selection-bar">
+        <strong>@selected.Count selected</strong>
+        <input list="add-to-group-names" @bind="addTo" placeholder="Add to group (new or existing)" aria-label="Group to add the selected contacts to" />
+        <datalist id="add-to-group-names">
+            @foreach (var g in groups) { <option value="@g.Group.Name"></option> }
+        </datalist>
+        <button class="primary" @onclick="AddSelected">Add to group</button>
+        @if (Current is { } c)
+        {
+            <button @onclick="RemoveSelected">Take out of @c.Group.Name</button>
+        }
+        <button class="link" @onclick="() => selected.Clear()">Clear</button>
+    </div>
+}
 
 @if (results is null)
 {
@@ -13,16 +88,27 @@
 }
 else if (results.Count == 0)
 {
-    <p class="note">No contacts match. Only contacts in your program groups are shown.</p>
+    <p class="note">@(Current is not null && string.IsNullOrWhiteSpace(Session.Query)
+        ? "Nobody in this group that you can see yet. Open a contact, or tick contacts under All contacts, to add them."
+        : "No contacts match. Only contacts in your program groups are shown.")</p>
 }
 else
 {
+    var shown = results.Take(200).ToList();
     <table class="list">
-        <thead><tr><th>Name</th><th>Kind</th><th>Phone</th><th>Town</th><th>Programs</th></tr></thead>
+        <thead><tr>
+            <th class="pick"><input type="checkbox" aria-label="Select all shown" checked="@(shown.All(c => selected.Contains(c.Id)))"
+                @onchange="e => SelectAll(shown, (bool)e.Value!)" /></th>
+            <th>Name</th><th>Kind</th><th>Phone</th><th>Town</th><th>Programs</th>
+        </tr></thead>
         <tbody>
-            @foreach (var c in results.Take(200))
+            @foreach (var c in shown)
             {
-                <tr @onclick="() => Session.Show(Screen.Contact, c.Id)" tabindex="0" @onkeydown="e => OnKey(e, c)">
+                <tr @onclick="() => Session.Show(Screen.Contact, c.Id)" tabindex="0" @onkeydown="e => OnKey(e, c)" class="@(selected.Contains(c.Id) ? "picked" : "")">
+                    <td class="pick" @onclick:stopPropagation="true">
+                        <input type="checkbox" aria-label="@($"Select {c.DisplayName}")" checked="@selected.Contains(c.Id)"
+                               @onchange="e => Select(c.Id, (bool)e.Value!)" />
+                    </td>
                     <td class="name">@c.DisplayName@if (c.Organization is { } o && c.DisplayName != o) {<span class="sub">@o</span>}</td>
                     <td>@c.Kind</td>
                     <td>@Phone.Format(c.Phone)</td>
@@ -37,8 +123,38 @@ else
 
 @code {
     private IReadOnlyList<Contact>? results;
+    private IReadOnlyList<ContactGroupView> groups = [];
+    private readonly HashSet<Guid> selected = [];
+    private bool creating, renaming, confirmDelete;
+    private string newName = "", renameTo = "", addTo = "";
+    private string? error, message;
 
-    protected override Task OnInitializedAsync() => Load();
+    private ContactGroupView? Current => groups.FirstOrDefault(g => g.Group.Id == Session.ContactGroupFilter);
+    private bool CanManage(ContactGroup g) => g.CreatedBy == Session.Me.Id || Session.Me.IsAdmin;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadGroups();
+        if (Session.ContactGroupFilter is { } id && groups.All(g => g.Group.Id != id)) Session.ContactGroupFilter = null;
+        await Load();
+    }
+
+    private async Task LoadGroups() => groups = await Session.Store.GetContactGroupsAsync(Session.Me);
+
+    private async Task Load()
+    {
+        results = await Session.Store.SearchContactsAsync(Session.Me, Session.Query, Session.ContactGroupFilter);
+        // a selection only covers contacts still listed
+        selected.IntersectWith(results.Select(c => c.Id));
+    }
+
+    private async Task Filter(Guid? groupId)
+    {
+        Session.ContactGroupFilter = groupId;
+        renaming = confirmDelete = false;
+        message = error = null;
+        await Load();
+    }
 
     private async Task OnSearch(ChangeEventArgs e)
     {
@@ -51,5 +167,66 @@ else
         if (e.Key == "Enter") Session.Show(Screen.Contact, c.Id);
     }
 
-    private async Task Load() => results = await Session.Store.SearchContactsAsync(Session.Me, Session.Query);
+    private void Select(Guid id, bool on) { if (on) selected.Add(id); else selected.Remove(id); }
+
+    private void SelectAll(IEnumerable<Contact> shown, bool on)
+    {
+        foreach (var c in shown) Select(c.Id, on);
+    }
+
+    private async Task Run(Func<Task> action)
+    {
+        try
+        {
+            message = null;
+            await action();
+            error = null;
+        }
+        catch (CrmException ex) { error = ex.Message; }
+        await LoadGroups();
+        await Load();
+    }
+
+    private Task Create() => Run(async () =>
+    {
+        var g = await Session.Store.CreateContactGroupAsync(Session.Me, newName);
+        newName = "";
+        creating = false;
+        Session.ContactGroupFilter = g.Id;
+        message = $"Made {g.Name}. Tick contacts under All contacts and use \"Add to group\", or add them from a contact's page.";
+    });
+
+    private Task Rename() => Run(async () =>
+    {
+        await Session.Store.RenameContactGroupAsync(Session.Me, Session.ContactGroupFilter!.Value, renameTo);
+        renaming = false;
+    });
+
+    private Task Delete() => Run(async () =>
+    {
+        var name = Current?.Group.Name;
+        await Session.Store.DeleteContactGroupAsync(Session.Me, Session.ContactGroupFilter!.Value);
+        Session.ContactGroupFilter = null;
+        confirmDelete = false;
+        message = $"Deleted {name}.";
+    });
+
+    private Task AddSelected() => Run(async () =>
+    {
+        var existing = groups.FirstOrDefault(g => g.Group.Name.Equals(addTo.Trim(), StringComparison.OrdinalIgnoreCase))?.Group;
+        var group = existing ?? await Session.Store.CreateContactGroupAsync(Session.Me, addTo);
+        var added = await Session.Store.AddToContactGroupAsync(Session.Me, group.Id, selected);
+        var already = selected.Count - added;
+        message = $"Added {added} to {group.Name}" + (already > 0 ? $" ({already} already in it)." : ".");
+        addTo = "";
+        selected.Clear();
+    });
+
+    private Task RemoveSelected() => Run(async () =>
+    {
+        var g = Current!.Group;
+        foreach (var id in selected) await Session.Store.RemoveFromContactGroupAsync(Session.Me, g.Id, id);
+        message = $"Took {selected.Count} out of {g.Name}.";
+        selected.Clear();
+    });
 }

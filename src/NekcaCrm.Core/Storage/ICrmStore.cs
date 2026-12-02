@@ -14,7 +14,8 @@ public interface ICrmStore
     Task<IReadOnlyList<StaffGroup>> GetGroupsAsync();
     Task<IReadOnlyList<StaffMember>> GetStaffAsync();
 
-    Task<IReadOnlyList<Contact>> SearchContactsAsync(StaffMember me, string? query);
+    /// <summary>Contacts <paramref name="me"/> can see that match the search, optionally only those in a contact group.</summary>
+    Task<IReadOnlyList<Contact>> SearchContactsAsync(StaffMember me, string? query, Guid? contactGroupId = null);
     /// <summary>Null when it doesn't exist or <paramref name="me"/> may not see it.</summary>
     Task<Contact?> GetContactAsync(StaffMember me, Guid id);
     /// <summary>Adds or updates; returns the stored copy.</summary>
@@ -29,11 +30,38 @@ public interface ICrmStore
     Task<FollowUp> AddFollowUpAsync(StaffMember me, FollowUp followUp);
     Task<FollowUp> CompleteFollowUpAsync(StaffMember me, Guid followUpId);
 
+    // --- contact groups (lists anyone can make; they never change who sees a contact) ---
+
+    /// <summary>All groups, by name, each with the number of its contacts <paramref name="me"/> can see.</summary>
+    Task<IReadOnlyList<ContactGroupView>> GetContactGroupsAsync(StaffMember me);
+    /// <summary>Anyone can create a group. Names are unique (ignoring case).</summary>
+    Task<ContactGroup> CreateContactGroupAsync(StaffMember me, string name);
+    /// <summary>The person who made the group, or an admin.</summary>
+    Task<ContactGroup> RenameContactGroupAsync(StaffMember me, Guid groupId, string name);
+    /// <summary>The person who made the group, or an admin. Contacts stay; only the list goes.</summary>
+    Task DeleteContactGroupAsync(StaffMember me, Guid groupId);
+    /// <summary>Ids of the groups a contact <paramref name="me"/> can see is in.</summary>
+    Task<IReadOnlySet<Guid>> GetContactGroupIdsAsync(StaffMember me, Guid contactId);
+    /// <summary>Adds contacts <paramref name="me"/> can see to a group; ones already in it are skipped. Returns how many were added.</summary>
+    Task<int> AddToContactGroupAsync(StaffMember me, Guid groupId, IEnumerable<Guid> contactIds);
+    Task RemoveFromContactGroupAsync(StaffMember me, Guid groupId, Guid contactId);
+
     // --- call log ---
 
     Task<IReadOnlyList<ServiceLocation>> GetServiceLocationsAsync();
-    /// <summary>Admins only. Adds or renames/retires a location (locations are never deleted: old calls use them).</summary>
+    /// <summary>Admins only. Adds, renames, retires or brings back a location.</summary>
     Task<ServiceLocation> SaveServiceLocationAsync(StaffMember me, ServiceLocation location);
+    /// <summary>Admins only. Deletes a location no call uses; one that is used is retired instead. True if deleted.</summary>
+    Task<bool> RemoveServiceLocationAsync(StaffMember me, Guid locationId);
+
+    /// <summary>Admins only. Adds, renames, retires or brings back a department.</summary>
+    Task<StaffGroup> SaveGroupAsync(StaffMember me, StaffGroup group);
+    /// <summary>Admins only. Deletes a department nothing uses; one used by contacts, calls or staff is retired instead. True if deleted.</summary>
+    Task<bool> RemoveGroupAsync(StaffMember me, Guid groupId);
+
+    Task<BoardSettings> GetBoardSettingsAsync();
+    /// <summary>Admins only. Which lanes are used and shown, and how long closed calls stay on the board.</summary>
+    Task<BoardSettings> SaveBoardSettingsAsync(StaffMember me, BoardSettings settings);
 
     /// <summary>
     /// Callers whose phone number starts with or contains the digits typed (3 or more). A full 10-digit number also

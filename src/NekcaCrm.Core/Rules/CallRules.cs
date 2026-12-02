@@ -11,6 +11,25 @@ public static class CallRules
         _ => CallLane.Closed,
     };
 
+    /// <summary>The lane a call sits in on this board: with In progress turned off, those calls wait under Attention needed.</summary>
+    public static CallLane Lane(CallStatus s, BoardSettings board) =>
+        s == CallStatus.InProgress && !board.UseInProgress ? CallLane.AttentionNeeded : Lane(s);
+
+    /// <summary>The status a call gets when dropped on a lane (Closed is handled by the close dialog).</summary>
+    public static CallStatus StatusFor(CallLane lane) => lane switch
+    {
+        CallLane.AttentionNeeded => CallStatus.AttentionNeeded,
+        CallLane.InProgress => CallStatus.InProgress,
+        _ => CallStatus.ClosedFollowUp,
+    };
+
+    /// <summary>What's wrong with board settings an admin wants to save.</summary>
+    public static IEnumerable<string> Problems(BoardSettings b)
+    {
+        if (!Enum.GetValues<CallLane>().Any(b.Shows)) yield return "Show at least one lane.";
+        if (b.ClosedDays is < 1 or > 90) yield return "Closed calls can stay on the board for 1 to 90 days.";
+    }
+
     public static string Text(CallStatus s) => s switch
     {
         CallStatus.AttentionNeeded => "Attention needed",
