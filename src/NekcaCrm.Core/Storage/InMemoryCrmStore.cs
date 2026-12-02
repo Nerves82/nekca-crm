@@ -17,6 +17,7 @@ public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore
     private readonly List<FollowUp> followUps = [];
     private readonly List<ServiceLocation> locations = [];
     private readonly List<Call> calls = [];
+    private BoardSettings board = new();
 
     public InMemoryCrmStore(TimeProvider clock, TestData.FakeCrmData data) : this(clock)
     {
@@ -168,6 +169,72 @@ public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore
         }
     }
 
+    public Task<bool> RemoveServiceLocationAsync(StaffMember me, Guid locationId)
+    {
+        lock (gate)
+        {
+            if (!me.IsAdmin) throw new CrmException("Only admins can change service locations.");
+            var i = locations.FindIndex(x => x.Id == locationId);
+            if (i < 0) throw new CrmException("That location doesn't exist.");
+            if (calls.Any(c => c.ServiceLocationId == locationId))
+            {
+                locations[i] = locations[i] with { Retired = true };
+                return Task.FromResult(false);
+            }
+            locations.RemoveAt(i);
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<StaffGroup> SaveGroupAsync(StaffMember me, StaffGroup group)
+    {
+        lock (gate)
+        {
+            if (!me.IsAdmin) throw new CrmException("Only admins can change departments.");
+            var g = group with { Name = group.Name.Trim() };
+            if (g.Name.Length == 0) throw new CrmException("Enter a name.");
+            if (g.Name.Length > 40) throw new CrmException("Keep the name to 40 characters or fewer.");
+            if (groups.Any(x => x.Id != g.Id && x.Name.Equals(g.Name, StringComparison.OrdinalIgnoreCase)))
+                throw new CrmException($"There is already a department called {g.Name}.");
+            var i = groups.FindIndex(x => x.Id == g.Id);
+            if (i < 0) groups.Add(g); else groups[i] = g;
+            return Task.FromResult(g);
+        }
+    }
+
+    public Task<bool> RemoveGroupAsync(StaffMember me, Guid groupId)
+    {
+        lock (gate)
+        {
+            if (!me.IsAdmin) throw new CrmException("Only admins can change departments.");
+            var i = groups.FindIndex(x => x.Id == groupId);
+            if (i < 0) throw new CrmException("That department doesn't exist.");
+            var used = calls.Any(c => c.DepartmentId == groupId) || contacts.Values.Any(c => c.GroupIds.Contains(groupId))
+                || staff.Any(s => s.GroupIds.Contains(groupId));
+            if (used)
+            {
+                groups[i] = groups[i] with { Retired = true };
+                return Task.FromResult(false);
+            }
+            groups.RemoveAt(i);
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<BoardSettings> GetBoardSettingsAsync() { lock (gate) return Task.FromResult(board); }
+
+    public Task<BoardSettings> SaveBoardSettingsAsync(StaffMember me, BoardSettings settings)
+    {
+        lock (gate)
+        {
+            if (!me.IsAdmin) throw new CrmException("Only admins can change the call board.");
+            var problems = CallRules.Problems(settings).ToList();
+            if (problems.Count > 0) throw new CrmException(string.Join(" ", problems));
+            board = settings;
+            return Task.FromResult(board);
+        }
+    }
+
     public Task<IReadOnlyList<Contact>> FindCallersAsync(StaffMember me, string phoneTyped)
     {
         lock (gate)
@@ -189,7 +256,11 @@ public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore
         lock (gate)
         {
             var problems = CallRules.Problems(entry, Now).ToList();
-            if (groups.All(g => g.Id != entry.DepartmentId) && entry.DepartmentId != Guid.Empty) problems.Add("That department doesn't exist.");
+            if (entry.DepartmentId != Guid.Empty && groups.FirstOrDefault(g => g.Id == entry.DepartmentId) is not { Retired: false })
+                problems.Add("That department doesn't exist or has been removed.");
+            if (entry.ServiceLocationId is { } loc && locations.FirstOrDefault(l => l.Id == loc) is not { Retired: false })
+                problems.Add("That service location doesn't exist or has been removed.");
+            if (entry.Status == CallStatus.InProgress && !board.UseInProgress) problems.Add("The In progress lane is turned off.");
             if (entry.RequestedStaffId is { } r && staff.All(s => s.Id != r)) problems.Add("That staff member doesn't exist.");
             if (problems.Count > 0) throw new CrmException(string.Join(" ", problems));
 
@@ -269,6 +340,7 @@ public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore
         lock (gate)
         {
             var (i, c) = RequireCall(me, callId);
+            if (status == CallStatus.InProgress && !board.UseInProgress) throw new CrmException("The In progress lane is turned off.");
             if (status == CallStatus.ClosedFollowUp && c.Notes.Count == 0 && string.IsNullOrWhiteSpace(note))
                 throw new CrmException("Add a follow-up note saying what was done before closing the call.");
             if (!string.IsNullOrWhiteSpace(note)) c = c with { Notes = c.Notes.Append(new CallNote(Guid.NewGuid(), me.Id, Now, note.Trim())).ToList() };
@@ -292,7 +364,7 @@ public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore
             if (string.IsNullOrWhiteSpace(text)) throw new CrmException("Write the note first.");
             c = c with { Notes = c.Notes.Append(new CallNote(Guid.NewGuid(), me.Id, Now, text.Trim())).ToList(), UpdatedAt = Now };
             // a note on a waiting call means someone has picked it up
-            if (c.Status == CallStatus.AttentionNeeded) c = c with { Status = CallStatus.InProgress };
+            if (c.Status == CallStatus.AttentionNeeded && board.UseInProgress) c = c with { Status = CallStatus.InProgress };
             calls[i] = c;
             return Task.FromResult(new CallView(c, contacts[c.ContactId]));
         }

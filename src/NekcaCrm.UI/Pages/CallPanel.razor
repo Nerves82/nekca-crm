@@ -14,7 +14,7 @@
             <button class="link" @onclick="Close">Close</button>
         </header>
         <div class="status-row">
-            <span class="status @CallRules.Lane(c.Status).ToString().ToLowerInvariant()">@CallRules.Text(c.Status)</span>
+            <span class="status @CallRules.Lane(c.Status, Session.Board).ToString().ToLowerInvariant()">@CallRules.Text(c.Status)</span>
             @if (c.HighImportance) { <span class="status important">High importance</span> }
         </div>
         <div class="caller-found">
@@ -76,8 +76,15 @@
             }
         </div>
         <div class="row actions">
-            @if (c.Status != CallStatus.AttentionNeeded) { <button @onclick="() => Move(CallStatus.AttentionNeeded)">Needs attention</button> }
-            @if (c.Status != CallStatus.InProgress) { <button @onclick="() => Move(CallStatus.InProgress)">@(c.IsClosed ? "Reopen" : "I'm on it")</button> }
+            @if (Session.Board.UseInProgress)
+            {
+                @if (c.Status != CallStatus.AttentionNeeded) { <button @onclick="() => Move(CallStatus.AttentionNeeded)">Needs attention</button> }
+                @if (c.Status != CallStatus.InProgress) { <button @onclick="() => Move(CallStatus.InProgress)">@(c.IsClosed ? "Reopen" : "I'm on it")</button> }
+            }
+            else if (c.IsClosed || c.Status == CallStatus.InProgress)
+            {
+                <button @onclick="() => Move(CallStatus.AttentionNeeded)">@(c.IsClosed ? "Reopen" : "Needs attention")</button>
+            }
         </div>
         @if (error is not null) { <p class="problem">@error</p> }
 

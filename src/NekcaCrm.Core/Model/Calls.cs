@@ -8,6 +8,26 @@ public enum CallStatus { AttentionNeeded, InProgress, ClosedFirstContact, Closed
 
 public enum CallLane { AttentionNeeded, InProgress, Closed }
 
+/// <summary>Admin choices for the call board: which lanes are used and shown, and how long closed calls stay.</summary>
+public sealed record BoardSettings
+{
+    /// <summary>When off, nobody can put a call "In progress"; calls already in progress show under Attention needed.</summary>
+    public bool UseInProgress { get; init; } = true;
+    public bool ShowAttentionNeeded { get; init; } = true;
+    public bool ShowInProgress { get; init; } = true;
+    public bool ShowClosed { get; init; } = true;
+    /// <summary>Days a closed call stays on the board (1 to 90).</summary>
+    public int ClosedDays { get; init; } = 7;
+
+    /// <summary>Whether the board draws this lane.</summary>
+    public bool Shows(CallLane lane) => lane switch
+    {
+        CallLane.AttentionNeeded => ShowAttentionNeeded,
+        CallLane.InProgress => UseInProgress && ShowInProgress,
+        _ => ShowClosed,
+    };
+}
+
 /// <summary>Where the caller is served (North, South, IP/Canaan…). Admins edit the list; retired ones stay on old calls.</summary>
 public sealed record ServiceLocation(Guid Id, string Name, bool Retired = false);
 

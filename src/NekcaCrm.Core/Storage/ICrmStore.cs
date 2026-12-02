@@ -32,8 +32,19 @@ public interface ICrmStore
     // --- call log ---
 
     Task<IReadOnlyList<ServiceLocation>> GetServiceLocationsAsync();
-    /// <summary>Admins only. Adds or renames/retires a location (locations are never deleted: old calls use them).</summary>
+    /// <summary>Admins only. Adds, renames, retires or brings back a location.</summary>
     Task<ServiceLocation> SaveServiceLocationAsync(StaffMember me, ServiceLocation location);
+    /// <summary>Admins only. Deletes a location no call uses; one that is used is retired instead. True if deleted.</summary>
+    Task<bool> RemoveServiceLocationAsync(StaffMember me, Guid locationId);
+
+    /// <summary>Admins only. Adds, renames, retires or brings back a department.</summary>
+    Task<StaffGroup> SaveGroupAsync(StaffMember me, StaffGroup group);
+    /// <summary>Admins only. Deletes a department nothing uses; one used by contacts, calls or staff is retired instead. True if deleted.</summary>
+    Task<bool> RemoveGroupAsync(StaffMember me, Guid groupId);
+
+    Task<BoardSettings> GetBoardSettingsAsync();
+    /// <summary>Admins only. Which lanes are used and shown, and how long closed calls stay on the board.</summary>
+    Task<BoardSettings> SaveBoardSettingsAsync(StaffMember me, BoardSettings settings);
 
     /// <summary>
     /// Callers whose phone number starts with or contains the digits typed (3 or more). A full 10-digit number also

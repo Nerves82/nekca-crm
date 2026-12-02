@@ -122,7 +122,8 @@
     {
         phone = name = town = reason = details = "";
         important = voicemail = changeTime = false;
-        departmentId = Session.LastDepartmentId ?? Session.Me.GroupIds.FirstOrDefault();
+        departmentId = Session.LastDepartmentId
+            ?? Session.ActiveGroups.Select(g => g.Id).FirstOrDefault(Session.Me.GroupIds.Contains);
         locationId = Session.LastLocationId ?? Guid.Empty;
         requestedId = Guid.Empty;
         status = CallStatus.ClosedFirstContact;
@@ -138,7 +139,7 @@
 
     /// <summary>The last department used first, then my own, then the rest.</summary>
     private IEnumerable<StaffGroup> DepartmentOrder() =>
-        Session.Groups.OrderBy(g => g.Id == Session.LastDepartmentId ? 0 : Session.Me.GroupIds.Contains(g.Id) ? 1 : 2).ThenBy(g => g.Name);
+        Session.ActiveGroups.OrderBy(g => g.Id == Session.LastDepartmentId ? 0 : Session.Me.GroupIds.Contains(g.Id) ? 1 : 2).ThenBy(g => g.Name);
 
     private async Task OnPhone()
     {

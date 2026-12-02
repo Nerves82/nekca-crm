@@ -17,6 +17,10 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock)
     public IReadOnlyList<StaffMember> Staff { get; private set; } = [];
     public IReadOnlyList<StaffGroup> Groups { get; private set; } = [];
     public IReadOnlyList<ServiceLocation> Locations { get; private set; } = [];
+    public BoardSettings Board { get; private set; } = new();
+
+    /// <summary>Departments offered for new calls and contacts (removed ones stay only on old records).</summary>
+    public IEnumerable<StaffGroup> ActiveGroups => Groups.Where(g => !g.Retired);
 
     /// <summary>The call board's filters, kept while the window is open.</summary>
     public CallFilter CallFilter { get; set; } = new() { MyDepartments = true };
@@ -36,6 +40,7 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock)
         Staff = await Store.GetStaffAsync();
         Groups = await Store.GetGroupsAsync();
         Locations = await Store.GetServiceLocationsAsync();
+        Board = await Store.GetBoardSettingsAsync();
         Me = Staff.FirstOrDefault() ?? new StaffMember { Name = "Nobody" };
         Ready = true;
     }
@@ -61,9 +66,14 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock)
     public string StaffName(Guid id) => Staff.FirstOrDefault(s => s.Id == id)?.Name ?? "Unknown";
     public string GroupName(Guid id) => Groups.FirstOrDefault(g => g.Id == id)?.Name ?? "Unknown group";
 
-    public async Task ReloadLocationsAsync()
+    /// <summary>After an admin changes Settings: departments, locations and the board.</summary>
+    public async Task ReloadListsAsync()
     {
+        Groups = await Store.GetGroupsAsync();
         Locations = await Store.GetServiceLocationsAsync();
+        Board = await Store.GetBoardSettingsAsync();
+        if (LastDepartmentId is { } d && Groups.All(g => g.Id != d || g.Retired)) LastDepartmentId = null;
+        if (LastLocationId is { } l && Locations.All(x => x.Id != l || x.Retired)) LastLocationId = null;
         Notify();
     }
 

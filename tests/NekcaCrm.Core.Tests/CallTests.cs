@@ -22,6 +22,17 @@ public class DepartmentTests
 
 public class CallRuleTests
 {
+    [Fact]
+    public void In_progress_lane_is_hidden_when_not_used()
+    {
+        var b = new BoardSettings { UseInProgress = false, ShowInProgress = true };
+        Assert.False(b.Shows(CallLane.InProgress));
+        Assert.True(b.Shows(CallLane.AttentionNeeded));
+        Assert.Contains("lane", CallRules.Problems(b with { ShowAttentionNeeded = false, ShowClosed = false }).Single());
+        Assert.Empty(CallRules.Problems(new BoardSettings()));
+        Assert.Equal(CallStatus.InProgress, CallRules.StatusFor(CallLane.InProgress));
+    }
+
     private static readonly DateTimeOffset Now = new(2026, 12, 2, 15, 0, 0, TimeSpan.Zero);
 
     [Theory]
@@ -226,5 +237,70 @@ public class CallStoreTests
         await store.SaveServiceLocationAsync(admin, north with { Retired = true });
         Assert.Contains(await store.GetServiceLocationsAsync(), l => l.Id == north.Id && l.Retired);
         Assert.Equal(4, (await store.GetServiceLocationsAsync()).Count);
+    }
+
+    [Fact]
+    public async Task Removing_a_location_deletes_it_only_when_no_call_uses_it()
+    {
+        var (store, d, _) = Make();
+        var admin = Named(d, "Admin");
+        var east = await store.SaveServiceLocationAsync(admin, new ServiceLocation(Guid.NewGuid(), "East"));
+        Assert.True(await store.RemoveServiceLocationAsync(admin, east.Id));
+        var used = d.ServiceLocations.First(l => d.Calls.Any(c => c.ServiceLocationId == l.Id));
+        Assert.False(await store.RemoveServiceLocationAsync(admin, used.Id));
+        var all = await store.GetServiceLocationsAsync();
+        Assert.DoesNotContain(all, l => l.Id == east.Id);
+        Assert.Contains(all, l => l.Id == used.Id && l.Retired);
+        await Assert.ThrowsAsync<CrmException>(() => store.RemoveServiceLocationAsync(Named(d, "Pat"), used.Id));
+        // a retired location can't go on a new call
+        var ex = await Assert.ThrowsAsync<CrmException>(() => store.LogCallAsync(admin, new CallEntry
+        {
+            Phone = "8025550123", CallerName = "Fakey Testcase", DepartmentId = Dept(d, "Fuel"), Reason = "Test", ServiceLocationId = used.Id,
+        }));
+        Assert.Contains("location", ex.Message);
+    }
+
+    [Fact]
+    public async Task Admins_add_rename_and_remove_departments()
+    {
+        var (store, d, _) = Make();
+        var admin = Named(d, "Admin");
+        await Assert.ThrowsAsync<CrmException>(() => store.SaveGroupAsync(Named(d, "Pat"), new StaffGroup(Guid.NewGuid(), "Weatherization")));
+        var wx = await store.SaveGroupAsync(admin, new StaffGroup(Guid.NewGuid(), " Weatherization "));
+        Assert.Equal("Weatherization", wx.Name);
+        await Assert.ThrowsAsync<CrmException>(() => store.SaveGroupAsync(admin, new StaffGroup(Guid.NewGuid(), "fuel")));
+        await store.SaveGroupAsync(admin, wx with { Name = "Wx" });
+        Assert.Contains(await store.GetGroupsAsync(), g => g.Name == "Wx");
+        Assert.True(await store.RemoveGroupAsync(admin, wx.Id));
+        Assert.DoesNotContain(await store.GetGroupsAsync(), g => g.Id == wx.Id);
+
+        var fuel = Dept(d, "Fuel");
+        Assert.False(await store.RemoveGroupAsync(admin, fuel));
+        Assert.Contains(await store.GetGroupsAsync(), g => g.Id == fuel && g.Retired);
+        await Assert.ThrowsAsync<CrmException>(() => store.LogCallAsync(admin, new CallEntry
+        {
+            Phone = "8025550123", CallerName = "Fakey Testcase", DepartmentId = fuel, Reason = "Test",
+        }));
+        // old calls keep their department
+        Assert.Contains(await store.GetBoardAsync(admin, new CallFilter { ClosedDays = 30 }), v => v.Call.DepartmentId == fuel);
+    }
+
+    [Fact]
+    public async Task Board_settings_control_the_in_progress_lane()
+    {
+        var (store, d, _) = Make();
+        var admin = Named(d, "Admin");
+        Assert.True((await store.GetBoardSettingsAsync()).UseInProgress);
+        await Assert.ThrowsAsync<CrmException>(() => store.SaveBoardSettingsAsync(Named(d, "Pat"), new BoardSettings { UseInProgress = false }));
+        await Assert.ThrowsAsync<CrmException>(() => store.SaveBoardSettingsAsync(admin,
+            new BoardSettings { ShowAttentionNeeded = false, ShowInProgress = false, ShowClosed = false }));
+        await Assert.ThrowsAsync<CrmException>(() => store.SaveBoardSettingsAsync(admin, new BoardSettings { ClosedDays = 0 }));
+        await store.SaveBoardSettingsAsync(admin, new BoardSettings { UseInProgress = false, ClosedDays = 14 });
+
+        var waiting = d.Calls.First(c => c.Status == CallStatus.AttentionNeeded);
+        var after = await store.AddCallNoteAsync(admin, waiting.Id, "Left a voicemail");
+        Assert.Equal(CallStatus.AttentionNeeded, after.Call.Status);
+        await Assert.ThrowsAsync<CrmException>(() => store.MoveCallAsync(admin, waiting.Id, CallStatus.InProgress));
+        Assert.Equal(CallLane.AttentionNeeded, CallRules.Lane(CallStatus.InProgress, await store.GetBoardSettingsAsync()));
     }
 }

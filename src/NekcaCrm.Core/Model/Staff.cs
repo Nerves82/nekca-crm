@@ -1,7 +1,9 @@
 namespace NekcaCrm.Core.Model;
 
 /// <summary>A NEKCA department (e.g. Fuel, Housing): a group of staff. Contacts and calls belong to departments; staff see their departments' ones.</summary>
-public sealed record StaffGroup(Guid Id, string Name);
+/// <remarks>A removed department that is still used by contacts, calls or staff is retired instead: it keeps its name on
+/// old records but isn't offered for new ones.</remarks>
+public sealed record StaffGroup(Guid Id, string Name, bool Retired = false);
 
 /// <summary>A NEKCA staff member. Later this comes from Microsoft Entra sign-in and group membership.</summary>
 public sealed record StaffMember

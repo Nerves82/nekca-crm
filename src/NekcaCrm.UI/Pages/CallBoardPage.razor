@@ -1,5 +1,6 @@
-@implements IDisposable
+@implements IAsyncDisposable
 @inject CrmSession Session
+@inject IJSRuntime JS
 
 <div class="board-toolbar">
     <button class="primary log-btn" accesskey="n" title="Log a call (Alt+N)" @onclick="OpenLogger">+ Log a call</button>
@@ -7,7 +8,7 @@
     <button class="chip @(Session.CallFilter.MyDepartments ? "on" : "")" @onclick="ToggleMine">My departments</button>
     <select class="chip-select" aria-label="Department" value="@Session.CallFilter.DepartmentId" @onchange="SetDepartment">
         <option value="">All departments</option>
-        @foreach (var g in Session.Groups) { <option value="@g.Id">@g.Name</option> }
+        @foreach (var g in Session.ActiveGroups) { <option value="@g.Id">@g.Name</option> }
     </select>
     <select class="chip-select" aria-label="Service location" value="@Session.CallFilter.ServiceLocationId" @onchange="SetLocation">
         <option value="">All locations</option>
@@ -26,19 +27,17 @@
     </div>
 }
 
-<div class="board @(openId is not null || loggerOpen ? "with-panel" : "")">
-    @foreach (var lane in Enum.GetValues<CallLane>())
+<div class="board @(openId is not null || loggerOpen ? "with-panel" : "")" style="--lanes: @Lanes.Count" @ref="boardEl">
+    @foreach (var lane in Lanes)
     {
-        var cards = CallRules.Order(lane, calls.Where(v => CallRules.Lane(v.Call.Status) == lane)).ToList();
-        <section class="lane @(dropTarget == lane ? "drop" : "")" aria-label="@CallRules.Text(lane)"
-                 @ondragover="() => dropTarget = lane" @ondragover:preventDefault="true"
-                 @ondragleave="() => { if (dropTarget == lane) dropTarget = null; }" @ondrop="() => Drop(lane)">
+        var cards = CallRules.Order(lane, calls.Where(v => CallRules.Lane(v.Call.Status, Session.Board) == lane)).ToList();
+        <section class="lane" aria-label="@CallRules.Text(lane)" data-lane="@lane">
             <header><span>@CallRules.Text(lane)</span><span class="count">@cards.Count</span></header>
             @foreach (var v in cards)
             {
                 var c = v.Call;
-                <article class="call-card @(c.HighImportance ? "important" : "") @(openId == c.Id ? "open" : "")" draggable="true" tabindex="0"
-                         @ondragstart="() => dragging = v" @ondragend="() => { dragging = null; dropTarget = null; }"
+                <article class="call-card @(c.HighImportance ? "important" : "") @(openId == c.Id ? "open" : "")" tabindex="0" data-id="@c.Id"
+                         title="Drag to another lane, or click for details"
                          @onclick="() => Open(c.Id)" @onkeydown="e => OnCardKey(e, c.Id)">
                     <div class="top"><span class="who">@v.Caller.DisplayName</span><span class="age" title="@c.ReceivedAt.ToLocalTime().ToString("g")">@CallRules.Age(c.ReceivedAt, Session.Now)</span></div>
                     <div class="reason">@c.Reason</div>
@@ -51,7 +50,7 @@
                     </div>
                 </article>
             }
-            @if (cards.Count == 0) { <p class="empty">@(lane == CallLane.Closed ? "Nothing closed in the last 7 days." : "Nothing here.")</p> }
+            @if (cards.Count == 0) { <p class="empty">@(lane == CallLane.Closed ? $"Nothing closed in the last {Session.Board.ClosedDays} days." : "Nothing here.")</p> }
         </section>
     }
 
@@ -86,8 +85,12 @@
 @code {
     private IReadOnlyList<CallView> calls = [];
     private int forMeCount;
-    private CallView? dragging;
-    private CallLane? dropTarget;
+    private ElementReference boardEl;
+    private IJSObjectReference? module;
+    private DotNetObjectReference<CallBoardPage>? self;
+
+    /// <summary>The lanes the admin chose to show (Settings).</summary>
+    private List<CallLane> Lanes => Enum.GetValues<CallLane>().Where(Session.Board.Shows).ToList();
     private Guid? openId;
     private bool loggerOpen;
     private string? message;
@@ -102,12 +105,31 @@
         await Reload();
     }
 
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/NekcaCrm.UI/board.js");
+            self = DotNetObjectReference.Create(this);
+            await module.InvokeVoidAsync("init", boardEl, self);
+        }
+        catch (JSDisconnectedException) { }
+    }
+
     private void OnSessionChanged() => InvokeAsync(async () => { await Reload(); StateHasChanged(); });
-    public void Dispose() => Session.Changed -= OnSessionChanged;
+
+    public async ValueTask DisposeAsync()
+    {
+        Session.Changed -= OnSessionChanged;
+        try { if (module is not null) { await module.InvokeVoidAsync("dispose", boardEl); await module.DisposeAsync(); } }
+        catch (JSDisconnectedException) { }
+        self?.Dispose();
+    }
 
     private async Task Reload()
     {
-        calls = await Session.Store.GetBoardAsync(Session.Me, Session.CallFilter);
+        calls = await Session.Store.GetBoardAsync(Session.Me, Session.CallFilter with { ClosedDays = Session.Board.ClosedDays });
         forMeCount = (await Session.Store.GetBoardAsync(Session.Me, new CallFilter { ForMe = true, ClosedDays = 0 }))
             .Count(v => !v.Call.IsClosed);
     }
@@ -144,11 +166,21 @@
         await Reload();
     }
 
-    private async Task Drop(CallLane lane)
+    /// <summary>Called from board.js when a card is dropped on another lane.</summary>
+    [JSInvokable]
+    public async Task DropCard(string callId, string laneName)
     {
-        dropTarget = null;
-        if (dragging is not { } v || CallRules.Lane(v.Call.Status) == lane) return;
-        dragging = null;
+        if (!Guid.TryParse(callId, out var id) || !Enum.TryParse<CallLane>(laneName, out var lane)) return;
+        var v = calls.FirstOrDefault(x => x.Call.Id == id);
+        if (v is null || CallRules.Lane(v.Call.Status, Session.Board) == lane) return;
+        message = null;
+        try { await Drop(v, lane); }
+        catch (CrmException ex) { message = ex.Message; undoId = null; }
+        StateHasChanged();
+    }
+
+    private async Task Drop(CallView v, CallLane lane)
+    {
         if (lane == CallLane.Closed)
         {
             closing = v;
@@ -156,7 +188,7 @@
             closeError = null;
             return;
         }
-        await Session.Store.MoveCallAsync(Session.Me, v.Call.Id, lane == CallLane.InProgress ? CallStatus.InProgress : CallStatus.AttentionNeeded);
+        await Session.Store.MoveCallAsync(Session.Me, v.Call.Id, CallRules.StatusFor(lane));
         await Reload();
     }
 

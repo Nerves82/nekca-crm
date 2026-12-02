@@ -1,0 +1,83 @@
+@* An admin list of names (departments, service locations): add, rename, remove, bring back. *@
+
+<section class="card form">
+    <h2>@Title</h2>
+    <p class="note">@Note</p>
+    <ul class="plain">
+        @foreach (var item in Items)
+        {
+            <li class="row">
+                @if (renaming == item.Id)
+                {
+                    <input @bind="renameTo" aria-label="@($"New name for {item.Name}")" @onkeydown="e => OnRenameKey(e, item)" />
+                    <button class="primary" @onclick="() => Run(() => Save(item with { Name = renameTo }))">Save</button>
+                    <button @onclick="() => renaming = null">Cancel</button>
+                }
+                else
+                {
+                    <span class="@(item.Retired ? "retired" : "")">@item.Name@(item.Retired ? " (removed)" : "")</span>
+                    <button class="link" @onclick="() => { renaming = item.Id; renameTo = item.Name; }">Rename</button>
+                    @if (item.Retired)
+                    {
+                        <button class="link" @onclick="() => Run(() => Save(item with { Retired = false }))">Bring back</button>
+                    }
+                    else
+                    {
+                        <button class="link" @onclick="() => Run(() => RemoveItem(item))">Remove</button>
+                    }
+                }
+            </li>
+        }
+    </ul>
+    <form class="row" @onsubmit="Add">
+        <input @bind="newName" placeholder="@AddPlaceholder" aria-label="@AddPlaceholder" />
+        <button type="submit" class="primary">Add</button>
+    </form>
+    @if (message is not null) { <p class="note">@message</p> }
+    @if (error is not null) { <p class="problem">@error</p> }
+</section>
+
+@code {
+    public sealed record Item(Guid Id, string Name, bool Retired);
+
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public string Note { get; set; } = "";
+    [Parameter] public string AddPlaceholder { get; set; } = "New name";
+    [Parameter, EditorRequired] public IEnumerable<Item> Items { get; set; } = [];
+    /// <summary>Adds (new id) or updates an item.</summary>
+    [Parameter, EditorRequired] public Func<Item, Task> Save { get; set; } = _ => Task.CompletedTask;
+    /// <summary>Removes an item; returns true if it was deleted, false if it was kept as removed because records use it.</summary>
+    [Parameter, EditorRequired] public Func<Guid, Task<bool>> Remove { get; set; } = _ => Task.FromResult(true);
+
+    private string newName = "", renameTo = "";
+    private Guid? renaming;
+    private string? error, message;
+
+    private async Task Run(Func<Task> action)
+    {
+        try
+        {
+            message = null;
+            await action();
+            error = null;
+            renaming = null;
+        }
+        catch (CrmException ex) { error = ex.Message; }
+    }
+
+    private async Task RemoveItem(Item item)
+    {
+        var deleted = await Remove(item.Id);
+        message = deleted ? $"{item.Name} removed."
+            : $"{item.Name} is on older calls or records, so it stays there but won't be offered from now on. \"Bring back\" undoes this.";
+    }
+
+    private Task Add() => Run(async () =>
+    {
+        await Save(new Item(Guid.NewGuid(), newName, false));
+        newName = "";
+    });
+
+    private Task OnRenameKey(KeyboardEventArgs e, Item item) =>
+        e.Key == "Enter" ? Run(() => Save(item with { Name = renameTo })) : Task.CompletedTask;
+}

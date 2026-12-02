@@ -39,7 +39,7 @@ else
         }
         <fieldset>
             <legend>Programs that can see this contact</legend>
-            @foreach (var g in Session.Groups)
+            @foreach (var g in Session.Groups.Where(g => !g.Retired || groups.Contains(g.Id)))
             {
                 var allowed = Session.Me.IsAdmin || Session.Me.GroupIds.Contains(g.Id);
                 <label class="check"><input type="checkbox" checked="@groups.Contains(g.Id)" disabled="@(!allowed)"
