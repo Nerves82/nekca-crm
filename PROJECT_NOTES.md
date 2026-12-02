@@ -75,6 +75,19 @@ style), not a list table.
 - Call numbers start at 1001; the List's Call ID is kept in `Call.ListId` on import.
 - Not built yet: alerts to the requested staff member (replaces the Power Automate flow), the List import, Teams.
 
+## Contact groups (Dec 2026)
+
+Steve, Dec 2: anyone can create a group and add contacts to it; a contact can be in any number of groups; the contact
+list filters by group. Private groups maybe later.
+
+- A contact group (`ContactGroup`) is a list, like "Winter coat drive". It never changes who can see a contact: that
+  stays with departments (programs). Everyone sees every group, but only the members they could already see, and
+  counts only include those.
+- Anyone can create a group and add or remove contacts they can see. Only the person who made a group, or an admin, can
+  rename or delete it; deleting removes the list, never the contacts. Names are unique ignoring case, 60 characters max.
+- On the contact list: group chips filter the list; tick contacts and "Add to group" (typing a new name makes the
+  group). On a contact: chips for its groups with × to take it out, and "+ Add to a group".
+
 ## Local data
 
 - Settings and logs: `%LOCALAPPDATA%\NekcaCrm` (shared by all versions, outside the versioned folder NEKCA Apps

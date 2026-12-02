@@ -14,7 +14,8 @@ public interface ICrmStore
     Task<IReadOnlyList<StaffGroup>> GetGroupsAsync();
     Task<IReadOnlyList<StaffMember>> GetStaffAsync();
 
-    Task<IReadOnlyList<Contact>> SearchContactsAsync(StaffMember me, string? query);
+    /// <summary>Contacts <paramref name="me"/> can see that match the search, optionally only those in a contact group.</summary>
+    Task<IReadOnlyList<Contact>> SearchContactsAsync(StaffMember me, string? query, Guid? contactGroupId = null);
     /// <summary>Null when it doesn't exist or <paramref name="me"/> may not see it.</summary>
     Task<Contact?> GetContactAsync(StaffMember me, Guid id);
     /// <summary>Adds or updates; returns the stored copy.</summary>
@@ -28,6 +29,22 @@ public interface ICrmStore
     Task<IReadOnlyList<(FollowUp FollowUp, Contact Contact)>> GetMyFollowUpsAsync(StaffMember me);
     Task<FollowUp> AddFollowUpAsync(StaffMember me, FollowUp followUp);
     Task<FollowUp> CompleteFollowUpAsync(StaffMember me, Guid followUpId);
+
+    // --- contact groups (lists anyone can make; they never change who sees a contact) ---
+
+    /// <summary>All groups, by name, each with the number of its contacts <paramref name="me"/> can see.</summary>
+    Task<IReadOnlyList<ContactGroupView>> GetContactGroupsAsync(StaffMember me);
+    /// <summary>Anyone can create a group. Names are unique (ignoring case).</summary>
+    Task<ContactGroup> CreateContactGroupAsync(StaffMember me, string name);
+    /// <summary>The person who made the group, or an admin.</summary>
+    Task<ContactGroup> RenameContactGroupAsync(StaffMember me, Guid groupId, string name);
+    /// <summary>The person who made the group, or an admin. Contacts stay; only the list goes.</summary>
+    Task DeleteContactGroupAsync(StaffMember me, Guid groupId);
+    /// <summary>Ids of the groups a contact <paramref name="me"/> can see is in.</summary>
+    Task<IReadOnlySet<Guid>> GetContactGroupIdsAsync(StaffMember me, Guid contactId);
+    /// <summary>Adds contacts <paramref name="me"/> can see to a group; ones already in it are skipped. Returns how many were added.</summary>
+    Task<int> AddToContactGroupAsync(StaffMember me, Guid groupId, IEnumerable<Guid> contactIds);
+    Task RemoveFromContactGroupAsync(StaffMember me, Guid groupId, Guid contactId);
 
     // --- call log ---
 

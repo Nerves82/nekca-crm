@@ -13,7 +13,9 @@ public sealed record FakeCrmData(
     IReadOnlyList<Activity> Activities,
     IReadOnlyList<FollowUp> FollowUps,
     IReadOnlyList<ServiceLocation> ServiceLocations,
-    IReadOnlyList<Call> Calls)
+    IReadOnlyList<Call> Calls,
+    IReadOnlyList<ContactGroup> ContactGroups,
+    IReadOnlyList<(Guid Group, Guid Contact)> ContactGroupMembers)
 {
     private static readonly string[] First = ["Avery", "Jordan", "Casey", "Riley", "Morgan", "Quinn", "Rowan", "Sage", "Taylor", "Emerson",
         "Harper", "Reese", "Skyler", "Dakota", "Finley", "Hayden", "Jamie", "Kendall", "Logan", "Parker"];
@@ -164,6 +166,16 @@ public sealed record FakeCrmData(
         }
         calls.Sort((a, b) => a.ReceivedAt.CompareTo(b.ReceivedAt));
         calls = calls.Select((c, i) => c with { Number = 1001 + i }).ToList();
-        return new FakeCrmData(groups, staff, contacts, activities, followUps, locations, calls);
+
+        // a few made-up contact groups (lists anyone can make)
+        var contactGroups = new[] { "Holiday baskets 2026", "Winter coat drive", "Landlords to call back" }
+            .Select((name, i) => new ContactGroup { Id = Id(), Name = name, CreatedBy = staff[i % staff.Length].Id, CreatedAt = now.AddDays(-10 + i) })
+            .ToList();
+        var memberships = new List<(Guid, Guid)>();
+        foreach (var c in contacts)
+            foreach (var g in contactGroups)
+                if (g.Name.StartsWith("Landlords") ? c.Kind == ContactKind.Landlord : c.Kind == ContactKind.Client && r.Next(4) == 0)
+                    memberships.Add((g.Id, c.Id));
+        return new FakeCrmData(groups, staff, contacts, activities, followUps, locations, calls, contactGroups, memberships);
     }
 }

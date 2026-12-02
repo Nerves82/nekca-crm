@@ -13,6 +13,8 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock)
     public Screen Screen { get; private set; } = Screen.Calls;
     public Guid? ContactId { get; private set; }
     public string Query { get; set; } = "";
+    /// <summary>The contact group the contact list is showing, if any.</summary>
+    public Guid? ContactGroupFilter { get; set; }
     public StaffMember Me { get; private set; } = new();
     public IReadOnlyList<StaffMember> Staff { get; private set; } = [];
     public IReadOnlyList<StaffGroup> Groups { get; private set; } = [];

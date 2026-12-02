@@ -18,6 +18,8 @@ public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore
     private readonly List<ServiceLocation> locations = [];
     private readonly List<Call> calls = [];
     private BoardSettings board = new();
+    private readonly List<ContactGroup> contactGroups = [];
+    private readonly HashSet<(Guid Group, Guid Contact)> members = [];
 
     public InMemoryCrmStore(TimeProvider clock, TestData.FakeCrmData data) : this(clock)
     {
@@ -28,6 +30,8 @@ public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore
         followUps.AddRange(data.FollowUps);
         locations.AddRange(data.ServiceLocations);
         calls.AddRange(data.Calls);
+        contactGroups.AddRange(data.ContactGroups);
+        members.UnionWith(data.ContactGroupMembers);
     }
 
     private DateTimeOffset Now => clock.GetLocalNow();
@@ -36,9 +40,13 @@ public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore
     public Task<IReadOnlyList<StaffGroup>> GetGroupsAsync() { lock (gate) return Task.FromResult<IReadOnlyList<StaffGroup>>(groups.ToList()); }
     public Task<IReadOnlyList<StaffMember>> GetStaffAsync() { lock (gate) return Task.FromResult<IReadOnlyList<StaffMember>>(staff.ToList()); }
 
-    public Task<IReadOnlyList<Contact>> SearchContactsAsync(StaffMember me, string? query)
+    public Task<IReadOnlyList<Contact>> SearchContactsAsync(StaffMember me, string? query, Guid? contactGroupId = null)
     {
-        lock (gate) return Task.FromResult(ContactSearch.Find(contacts.Values, me, query));
+        lock (gate)
+        {
+            var pool = contactGroupId is { } g ? contacts.Values.Where(c => members.Contains((g, c.Id))) : contacts.Values;
+            return Task.FromResult(ContactSearch.Find(pool, me, query));
+        }
     }
 
     public Task<Contact?> GetContactAsync(StaffMember me, Guid id)
@@ -148,6 +156,97 @@ public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore
         Details = c.Notes.Count == 0 ? c.Details : string.Join("\n", new[] { c.Details }.Concat(c.Notes.Select(n => n.Text)).Where(t => !string.IsNullOrWhiteSpace(t))),
         Outcome = CallRules.Text(c.Status),
     };
+
+    public Task<IReadOnlyList<ContactGroupView>> GetContactGroupsAsync(StaffMember me)
+    {
+        lock (gate)
+        {
+            IReadOnlyList<ContactGroupView> list = contactGroups
+                .Select(g => new ContactGroupView(g, members.Count(m => m.Group == g.Id && contacts.TryGetValue(m.Contact, out var c) && Access.CanSee(me, c))))
+                .OrderBy(v => v.Group.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            return Task.FromResult(list);
+        }
+    }
+
+    public Task<ContactGroup> CreateContactGroupAsync(StaffMember me, string name)
+    {
+        lock (gate)
+        {
+            var g = new ContactGroup { Name = CheckGroupName(name, null), CreatedBy = me.Id, CreatedAt = Now };
+            contactGroups.Add(g);
+            return Task.FromResult(g);
+        }
+    }
+
+    public Task<ContactGroup> RenameContactGroupAsync(StaffMember me, Guid groupId, string name)
+    {
+        lock (gate)
+        {
+            var i = RequireOwnGroup(me, groupId);
+            contactGroups[i] = contactGroups[i] with { Name = CheckGroupName(name, groupId) };
+            return Task.FromResult(contactGroups[i]);
+        }
+    }
+
+    public Task DeleteContactGroupAsync(StaffMember me, Guid groupId)
+    {
+        lock (gate)
+        {
+            contactGroups.RemoveAt(RequireOwnGroup(me, groupId));
+            members.RemoveWhere(m => m.Group == groupId);
+            return Task.CompletedTask;
+        }
+    }
+
+    public Task<IReadOnlySet<Guid>> GetContactGroupIdsAsync(StaffMember me, Guid contactId)
+    {
+        lock (gate)
+        {
+            IReadOnlySet<Guid> ids = Require(me, contactId) is { } c
+                ? members.Where(m => m.Contact == c.Id).Select(m => m.Group).ToHashSet() : new HashSet<Guid>();
+            return Task.FromResult(ids);
+        }
+    }
+
+    public Task<int> AddToContactGroupAsync(StaffMember me, Guid groupId, IEnumerable<Guid> contactIds)
+    {
+        lock (gate)
+        {
+            if (contactGroups.All(g => g.Id != groupId)) throw new CrmException("That group doesn't exist.");
+            var added = 0;
+            foreach (var id in contactIds.Distinct())
+                if (members.Add((groupId, Require(me, id).Id))) added++;
+            return Task.FromResult(added);
+        }
+    }
+
+    public Task RemoveFromContactGroupAsync(StaffMember me, Guid groupId, Guid contactId)
+    {
+        lock (gate)
+        {
+            members.Remove((groupId, Require(me, contactId).Id));
+            return Task.CompletedTask;
+        }
+    }
+
+    private string CheckGroupName(string name, Guid? id)
+    {
+        var n = (name ?? "").Trim();
+        if (n.Length == 0) throw new CrmException("Give the group a name.");
+        if (n.Length > 60) throw new CrmException("Keep the group name to 60 characters or fewer.");
+        if (contactGroups.Any(g => g.Id != id && g.Name.Equals(n, StringComparison.OrdinalIgnoreCase)))
+            throw new CrmException($"There is already a group called {n}.");
+        return n;
+    }
+
+    private int RequireOwnGroup(StaffMember me, Guid groupId)
+    {
+        var i = contactGroups.FindIndex(g => g.Id == groupId);
+        if (i < 0) throw new CrmException("That group doesn't exist.");
+        if (contactGroups[i].CreatedBy != me.Id && !me.IsAdmin)
+            throw new CrmException("Only the person who made this group, or an admin, can rename or delete it.");
+        return i;
+    }
 
     public Task<IReadOnlyList<ServiceLocation>> GetServiceLocationsAsync()
     {

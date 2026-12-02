@@ -146,3 +146,21 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 16px; align-items: start; }
 .lane-settings td, .lane-settings th { padding: 4px 8px; text-align: left; }
 .lane-settings td:not(:first-child), .lane-settings th:not(:first-child) { text-align: center; }
+
+/* --- contact groups --- */
+.group-filter { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 10px; }
+.chip.new { border-style: dashed; color: var(--accent); }
+.inline-form { display: inline-flex; gap: 6px; align-items: center; }
+.inline-form input { width: 14rem; }
+.group-bar, .selection-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 8px 12px; margin-bottom: 10px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); }
+.selection-bar { background: var(--soft); border-color: var(--accent); }
+.selection-bar input { width: 18rem; }
+button.link.danger { color: var(--bad); }
+table.list th.pick, table.list td.pick { width: 2.5rem; }
+table.list tr.picked td { background: var(--soft); }
+.group-picker { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.group-chip { display: inline-flex; align-items: center; gap: 2px; padding: 0 4px 0 10px; border-radius: 999px; border: 1px solid var(--accent); background: var(--soft); font-size: 13px; }
+.group-chip button.link.plain { text-decoration: none; }
+.group-chip .x { border: 0; background: none; padding: 0 6px; color: var(--muted); font-size: 15px; line-height: 1; }
+.group-chip .x:hover { color: var(--bad); }
+.group-picker .add-group { flex-basis: 100%; }

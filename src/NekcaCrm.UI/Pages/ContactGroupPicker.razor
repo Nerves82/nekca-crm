@@ -1,0 +1,76 @@
+@* The contact groups (lists) one contact is in: add to an existing or new group, or take it out. *@
+@inject CrmSession Session
+
+<div class="group-picker">
+    @foreach (var g in all.Where(v => mine.Contains(v.Group.Id)))
+    {
+        <span class="group-chip">
+            <button class="link plain" title="Show everyone in this group" @onclick="() => ShowGroup(g.Group.Id)">@g.Group.Name</button>
+            <button class="x" title="@($"Take out of {g.Group.Name}")" aria-label="@($"Remove from {g.Group.Name}")" @onclick="() => Remove(g.Group.Id)">×</button>
+        </span>
+    }
+    @if (mine.Count == 0) { <span class="note">Not in any groups.</span> }
+    @if (adding)
+    {
+        <form class="row add-group" @onsubmit="Add">
+            <input list="contact-group-names" @bind="name" placeholder="Group name, new or existing" aria-label="Group to add to" autofocus />
+            <datalist id="contact-group-names">
+                @foreach (var g in all.Where(v => !mine.Contains(v.Group.Id))) { <option value="@g.Group.Name"></option> }
+            </datalist>
+            <button type="submit" class="primary">Add</button>
+            <button type="button" @onclick="() => { adding = false; error = null; }">Cancel</button>
+        </form>
+    }
+    else
+    {
+        <button class="link" @onclick="() => adding = true">+ Add to a group</button>
+    }
+    @if (error is not null) { <p class="problem">@error</p> }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid ContactId { get; set; }
+
+    private IReadOnlyList<ContactGroupView> all = [];
+    private IReadOnlySet<Guid> mine = new HashSet<Guid>();
+    private bool adding;
+    private string name = "";
+    private string? error;
+
+    protected override Task OnParametersSetAsync() => Load();
+
+    private async Task Load()
+    {
+        all = await Session.Store.GetContactGroupsAsync(Session.Me);
+        mine = await Session.Store.GetContactGroupIdsAsync(Session.Me, ContactId);
+    }
+
+    /// <summary>Typing the name of an existing group adds to it; a new name makes the group first.</summary>
+    private async Task Add()
+    {
+        try
+        {
+            var existing = all.FirstOrDefault(v => v.Group.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase))?.Group;
+            var group = existing ?? await Session.Store.CreateContactGroupAsync(Session.Me, name);
+            await Session.Store.AddToContactGroupAsync(Session.Me, group.Id, [ContactId]);
+            name = "";
+            adding = false;
+            error = null;
+            await Load();
+        }
+        catch (CrmException ex) { error = ex.Message; }
+    }
+
+    private async Task Remove(Guid groupId)
+    {
+        await Session.Store.RemoveFromContactGroupAsync(Session.Me, groupId, ContactId);
+        await Load();
+    }
+
+    private void ShowGroup(Guid groupId)
+    {
+        Session.ContactGroupFilter = groupId;
+        Session.Query = "";
+        Session.Show(Screen.Contacts);
+    }
+}

@@ -33,6 +33,7 @@ else
                     </dd>
                 }
                 <dt>Programs</dt><dd>@string.Join(", ", contact.GroupIds.Select(Session.GroupName).Order())</dd>
+                <dt>Groups</dt><dd><ContactGroupPicker ContactId="contact.Id" /></dd>
             </dl>
 
             <h2>Follow-ups</h2>
