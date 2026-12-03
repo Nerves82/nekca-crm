@@ -15,11 +15,14 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
 {
     /// <summary>How old the copy of the List may be before the board fetches changes again.</summary>
     public static readonly TimeSpan RefreshAfter = TimeSpan.FromSeconds(10);
+    /// <summary>How old the List's columns (their choices) and site people may be before they're read again.</summary>
+    public static readonly TimeSpan ChoicesRefreshAfter = TimeSpan.FromMinutes(1);
 
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly Dictionary<int, ListItem> items = [];
     private readonly Dictionary<int, DateTimeOffset> loggedHere = [];
     private CallListMap? map;
+    private DateTimeOffset mapAt = DateTimeOffset.MinValue;
     private (string Name, string? Email) whoAmI;
     private DateTimeOffset lastSync = DateTimeOffset.MinValue;
 
@@ -29,22 +32,33 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
 
     // ---------- connecting and refreshing ----------
 
+    /// <summary>
+    /// The List's columns, choices and people, read again every <see cref="ChoicesRefreshAfter"/>, so a choice added to
+    /// or removed from a column in Lists (a status, department, location) shows here without a restart.
+    /// </summary>
     private async Task<CallListMap> MapAsync()
     {
-        if (map is not null) return map;
+        if (map is not null && Now - mapAt < ChoicesRefreshAfter) return map;
         try
         {
             var columns = await list.GetColumnsAsync();
             var users = await list.GetUsersAsync();
-            whoAmI = await list.GetMeAsync();
+            if (map is null) whoAmI = await list.GetMeAsync();
             var m = new CallListMap(columns, users, await inner.GetGroupsAsync(), await inner.GetServiceLocationsAsync(), settings.IsAdmin);
             if (m.Missing.Count > 0)
                 throw new ListException($"The List \"{settings.ListName}\" is missing these columns: {string.Join(", ", m.Missing)}.");
             map = m;
+            mapAt = Now;
             Problem = null;
             return m;
         }
-        catch (ListException ex) { Problem = ex.Message; throw new CrmException(ex.Message); }
+        catch (ListException ex)
+        {
+            Problem = ex.Message;
+            // keep using the choices we had; say so only if we have none
+            if (map is not null) { mapAt = Now; return map; }
+            throw new CrmException(ex.Message);
+        }
     }
 
     /// <summary>Fetches what changed in the List if our copy is older than <see cref="RefreshAfter"/>.</summary>

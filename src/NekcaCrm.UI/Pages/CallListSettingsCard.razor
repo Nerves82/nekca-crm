@@ -68,7 +68,7 @@
         public bool UseList, UseOwnApp;
         public string SiteUrl = "", ListName = "", ClientId = "", TenantId = "", SitesPermission = "", Admins = "";
 
-        public CallListSettings ToSettings() => new()
+        public CallListSettings ToSettings(CallListSettings saved) => saved with
         {
             UseList = UseList, UseOwnApp = UseOwnApp, SiteUrl = SiteUrl.Trim(), ListName = ListName.Trim(), ClientId = ClientId.Trim(),
             TenantId = string.IsNullOrWhiteSpace(TenantId) ? "organizations" : TenantId.Trim(), SitesPermission = SitesPermission,
@@ -96,7 +96,7 @@
 
     private async Task Test()
     {
-        var s = form.ToSettings() with { UseList = true };
+        var s = form.ToSettings(store!.Load()) with { UseList = true };
         problems = s.Problems().ToList();
         check = null;
         saved = false;
@@ -109,7 +109,7 @@
 
     private void Save()
     {
-        var s = form.ToSettings();
+        var s = form.ToSettings(store!.Load());
         problems = s.Problems().ToList();
         if (problems.Count > 0) return;
         store!.Save(s);

@@ -174,3 +174,8 @@ table.list tr.picked td { background: var(--soft); }
 .check-list { list-style: none; padding: 0; margin: 6px 0; font-size: 14px; }
 .check-list li::before { content: "✓ "; color: var(--good); font-weight: 700; }
 .check-list li.bad::before { content: "✗ "; color: var(--bad); }
+.lane-tools { display: inline-flex; align-items: center; gap: 2px; }
+.lane-move { border: none; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; padding: 0 6px; border-radius: 4px; cursor: pointer; opacity: 0; transition: opacity .15s; }
+.lane:hover .lane-move, .lane-move:focus-visible { opacity: 1; }
+.lane-move:hover:not(:disabled) { background: var(--soft); color: var(--fg); }
+.lane-move:disabled { opacity: 0 !important; cursor: default; }

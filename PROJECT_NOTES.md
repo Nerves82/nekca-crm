@@ -95,6 +95,9 @@ never passes through build sessions: tests and the preview use `FakeListClient`.
   the List's order and wording (`IListStatuses`); the logger offers the same choices; a note never changes the status;
   closing needs no note (the List doesn't require one). Departments, locations and staff come from the List too. The
   app's own lanes (In progress etc.), departments and locations are only for non-List mode.
+- Steve, Dec 3: the List's choices (statuses, departments, locations) and site people are re-read every minute, so
+  changes in Lists show without a restart. Anyone can reorder lanes with the ‹ › arrows on a lane header; the order is
+  kept per computer in call-list.json (`LaneOrder` for List mode, `AppLaneOrder` otherwise; `Rules/LaneOrder`).
 
 ## Contact groups (Dec 2026)
 

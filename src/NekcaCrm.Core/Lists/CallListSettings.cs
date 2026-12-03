@@ -33,6 +33,10 @@ public sealed record CallListSettings
     public string SitesPermission { get; init; } = "Sites.Selected";
     /// <summary>Emails of people who may change Settings in List mode. Empty: everyone (fine for a small trial).</summary>
     public IReadOnlyList<string> AdminEmails { get; init; } = [];
+    /// <summary>The order this computer shows the board's lanes in, when the call log is on the List (its statuses).</summary>
+    public IReadOnlyList<string> LaneOrder { get; init; } = [];
+    /// <summary>The order this computer shows the app's own lanes in (when the List isn't used).</summary>
+    public IReadOnlyList<string> AppLaneOrder { get; init; } = [];
 
     public static readonly string[] Permissions = ["Sites.Selected", "Sites.ReadWrite.All"];
 
