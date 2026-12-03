@@ -98,6 +98,10 @@ never passes through build sessions: tests and the preview use `FakeListClient`.
 - Steve, Dec 3: the List's choices (statuses, departments, locations) and site people are re-read every minute, so
   changes in Lists show without a restart. Anyone can reorder lanes with the ‹ › arrows on a lane header; the order is
   kept per computer in call-list.json (`LaneOrder` for List mode, `AppLaneOrder` otherwise; `Rules/LaneOrder`).
+- Steve, Dec 3: "Asked for" holds any number of people (`Call.RequestedStaffIds`; `RequestedStaffId` is the first, for
+  older code). On the List it's written to "NEKCA Staff Caller Requested" as a multi-person value when the column allows
+  several, else the first person. The Department and Asked-for pickers show the last 5 picks first ("Recent"), kept per
+  computer in call-list.json (`RecentDepartments`, `RecentStaff`; `Rules/Recent`).
 
 ## Contact groups (Dec 2026)
 

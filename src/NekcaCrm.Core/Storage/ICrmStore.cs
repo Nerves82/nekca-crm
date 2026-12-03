@@ -104,7 +104,7 @@ public interface ICrmStore
     Task<CallView> MoveCallAsync(StaffMember me, Guid callId, CallStatus status, string? note = null);
     Task<CallView> AddCallNoteAsync(StaffMember me, Guid callId, string text);
     /// <summary>Changes who it's for, importance, voicemail and location (department and caller stay).</summary>
-    Task<CallView> UpdateCallAsync(StaffMember me, Guid callId, Guid? requestedStaffId, bool highImportance, bool fromVoicemail, Guid? serviceLocationId);
+    Task<CallView> UpdateCallAsync(StaffMember me, Guid callId, IReadOnlyList<Guid> requestedStaffIds, bool highImportance, bool fromVoicemail, Guid? serviceLocationId);
     /// <summary>The caller's calls, newest first.</summary>
     Task<IReadOnlyList<Call>> GetCallsForContactAsync(StaffMember me, Guid contactId);
 }

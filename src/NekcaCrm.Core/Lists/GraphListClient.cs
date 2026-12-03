@@ -163,11 +163,17 @@ public sealed class GraphListClient(HttpClient http, CallListSettings settings, 
                 {
                     // multi-value columns: a call has one department, status or person, so use the first value
                     var first = p.Value.EnumerateArray().FirstOrDefault();
-                    if (first.ValueKind == JsonValueKind.String) fields[p.Name] = first.GetString();
-                    else if (first.ValueKind == JsonValueKind.Object && first.TryGetProperty("LookupId", out var lid))
+                    if (p.Name.EndsWith("LookupId", StringComparison.Ordinal))
+                        fields[p.Name] = string.Join(",", p.Value.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Number ? x.GetRawText() : x.GetString()).OfType<string>());
+                    else if (first.ValueKind == JsonValueKind.String) fields[p.Name] = first.GetString();
+                    else if (first.ValueKind == JsonValueKind.Object && first.TryGetProperty("LookupId", out _))
                     {
+                        // several people: keep all their lookup ids, "14,15"
                         fields[p.Name] = first.Str("LookupValue");
-                        fields.TryAdd(p.Name + "LookupId", lid.ValueKind == JsonValueKind.Number ? lid.GetDouble() : lid.GetString());
+                        var ids = p.Value.EnumerateArray()
+                            .Select(x => x.TryGetProperty("LookupId", out var l) ? (l.ValueKind == JsonValueKind.Number ? l.GetRawText() : l.GetString()) : null)
+                            .OfType<string>();
+                        fields[p.Name + "LookupId"] = string.Join(",", ids);
                     }
                     else fields[p.Name] = null;
                     continue;
@@ -263,7 +269,12 @@ public sealed class GraphListClient(HttpClient http, CallListSettings settings, 
             if (multi.Contains(key))
             {
                 wire[key + "@odata.type"] = "Collection(Edm.String)";
-                v = v is null ? Array.Empty<string>() : new[] { Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) ?? "" };
+                v = v switch
+                {
+                    null => Array.Empty<string>(),
+                    string[] many => many,
+                    _ => new[] { Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) ?? "" },
+                };
             }
             wire[key] = v;
         }

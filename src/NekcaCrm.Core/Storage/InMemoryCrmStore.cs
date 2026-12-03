@@ -360,7 +360,7 @@ public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore
             if (entry.ServiceLocationId is { } loc && locations.FirstOrDefault(l => l.Id == loc) is not { Retired: false })
                 problems.Add("That service location doesn't exist or has been removed.");
             if (entry.Status == CallStatus.InProgress && !board.UseInProgress) problems.Add("The In progress lane is turned off.");
-            if (entry.RequestedStaffId is { } r && staff.All(s => s.Id != r)) problems.Add("That staff member doesn't exist.");
+            if (entry.RequestedStaffIds.Any(r => staff.All(s => s.Id != r))) problems.Add("That staff member doesn't exist.");
             if (problems.Count > 0) throw new CrmException(string.Join(" ", problems));
 
             var phone = Phone.Normalize(entry.Phone);
@@ -393,7 +393,7 @@ public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore
                 ContactId = caller.Id, DepartmentId = entry.DepartmentId, AnsweredBy = me.Id,
                 ReceivedAt = entry.ReceivedAt ?? Now, Reason = entry.Reason.Trim(),
                 Details = string.IsNullOrWhiteSpace(entry.Details) ? null : entry.Details.Trim(),
-                RequestedStaffId = entry.RequestedStaffId, Status = entry.Status, ServiceLocationId = entry.ServiceLocationId,
+                RequestedStaffIds = entry.RequestedStaffIds.Distinct().ToList(), Status = entry.Status, ServiceLocationId = entry.ServiceLocationId,
                 HighImportance = entry.HighImportance, FromVoicemail = entry.FromVoicemail,
                 LoggedAt = Now, UpdatedAt = Now, ClosedAt = closed ? Now : null, ClosedBy = closed ? me.Id : null,
             };
@@ -469,15 +469,15 @@ public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore
         }
     }
 
-    public Task<CallView> UpdateCallAsync(StaffMember me, Guid callId, Guid? requestedStaffId, bool highImportance, bool fromVoicemail, Guid? serviceLocationId)
+    public Task<CallView> UpdateCallAsync(StaffMember me, Guid callId, IReadOnlyList<Guid> requestedStaffIds, bool highImportance, bool fromVoicemail, Guid? serviceLocationId)
     {
         lock (gate)
         {
             var (i, c) = RequireCall(me, callId);
-            if (requestedStaffId is { } r && staff.All(s => s.Id != r)) throw new CrmException("That staff member doesn't exist.");
+            if (requestedStaffIds.Any(r => staff.All(s => s.Id != r))) throw new CrmException("That staff member doesn't exist.");
             c = c with
             {
-                RequestedStaffId = requestedStaffId, HighImportance = highImportance, FromVoicemail = fromVoicemail,
+                RequestedStaffIds = requestedStaffIds.Distinct().ToList(), HighImportance = highImportance, FromVoicemail = fromVoicemail,
                 ServiceLocationId = serviceLocationId, UpdatedAt = Now,
             };
             calls[i] = c;

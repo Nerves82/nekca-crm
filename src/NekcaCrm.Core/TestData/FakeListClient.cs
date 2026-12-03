@@ -48,7 +48,7 @@ public sealed class FakeListClient : IListClient
             new("Caller_x0020_Phone_x0020_Number", "Caller Phone Number", ListColumnType.Text),
             new("Town_x0020_of_x0020_Caller", "Town of Caller", ListColumnType.Text),
             new("Reason_x0020_for_x0020_Call", "Reason for Call", ListColumnType.Note),
-            new("NEKCA_x0020_Staff_x0020_Caller_x0020_Requested", "NEKCA Staff Caller Requested", ListColumnType.Person),
+            new("NEKCA_x0020_Staff_x0020_Caller_x0020_Requested", "NEKCA Staff Caller Requested", ListColumnType.Person, [], Multi: true),
             new("Call_x0020_Status", "Call Status", ListColumnType.Choice, withInProgressChoice ? [.. StatusChoices, "In Progress"] : StatusChoices),
             new("Follow_x0020_Up_x0020_Note", "Follow Up Note", ListColumnType.Note),
             new("Followed_x0020_Up_x0020_By", "Followed Up By", ListColumnType.Person),
@@ -183,9 +183,13 @@ public sealed class FakeListClient : IListClient
             if (col.Type == ListColumnType.Choice && v is string s && !col.Choices.Contains(s) && !col.AllowsFillIn)
                 throw new ListException($"\"{s}\" isn't a choice for {col.DisplayName}.");
             if (col.Type == ListColumnType.Person && k == col.Name) throw new ListException($"{col.DisplayName} needs a person's LookupId.");
+            // like SharePoint: a multi-value column takes a list, and a single-value column doesn't
+            if (col.Multi && v is not (null or string[]) || !col.Multi && v is string[])
+                throw new ListException("The List couldn't save the change (Microsoft 365 answered 500 generalException). One of the List's columns didn't accept what was sent.");
             f[k] = v switch
             {
                 DateTimeOffset d => d.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                string[] many => string.Join(",", many), // how a multi-person column reads back
                 _ => v,
             };
         }

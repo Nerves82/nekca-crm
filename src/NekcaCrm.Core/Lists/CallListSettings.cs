@@ -37,6 +37,10 @@ public sealed record CallListSettings
     public IReadOnlyList<string> LaneOrder { get; init; } = [];
     /// <summary>The order this computer shows the app's own lanes in (when the List isn't used).</summary>
     public IReadOnlyList<string> AppLaneOrder { get; init; } = [];
+    /// <summary>Departments last picked on "Log a call" on this computer (ids, newest first).</summary>
+    public IReadOnlyList<string> RecentDepartments { get; init; } = [];
+    /// <summary>People last picked as "Asked for" on this computer (ids, newest first).</summary>
+    public IReadOnlyList<string> RecentStaff { get; init; } = [];
 
     public static readonly string[] Permissions = ["Sites.Selected", "Sites.ReadWrite.All"];
 
