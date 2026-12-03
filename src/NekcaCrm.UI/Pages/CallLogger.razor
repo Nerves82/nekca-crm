@@ -65,19 +65,20 @@
             <span class="field-label">Asked for (optional, any number of people)</span>
             <PeoplePicker @bind-Selected="requested" DepartmentId="departmentId" />
         </div>
-        <div class="segmented" role="radiogroup" aria-label="Status">
+        <span class="field-label">Status</span>
+        <div class="segmented compact" role="radiogroup" aria-label="Status">
             @if (Session.ListLanes)
             {
-                @* the List's own Call Status choices, one to one *@
-                @foreach (var s in Session.StatusChoices)
+                @* the List's own Call Status choices, one to one, in the board's lane order *@
+                @foreach (var s in Session.OrderedStatusChoices)
                 {
                     <button type="button" class="@(statusLabel == s ? "on" : "")" @onclick="() => statusLabel = s">@s</button>
                 }
             }
             else
             {
-                <button type="button" class="@(status == CallStatus.ClosedFirstContact ? "on" : "")" @onclick="() => status = CallStatus.ClosedFirstContact">Closed on first contact</button>
                 <button type="button" class="@(status == CallStatus.AttentionNeeded ? "on" : "")" @onclick="() => status = CallStatus.AttentionNeeded">Needs attention</button>
+                <button type="button" class="@(status == CallStatus.ClosedFirstContact ? "on" : "")" @onclick="() => status = CallStatus.ClosedFirstContact">Closed on first contact</button>
             }
         </div>
         <div class="row flags">
@@ -113,7 +114,7 @@
     private bool important, voicemail, changeTime;
     private Guid departmentId, locationId;
     private IReadOnlyList<Guid> requested = [];
-    private CallStatus status = CallStatus.ClosedFirstContact;
+    private CallStatus status = CallStatus.AttentionNeeded;
     private string? statusLabel;
     private DateTime receivedAt;
     private Contact? caller;
@@ -141,10 +142,8 @@
             ?? Session.ActiveGroups.Select(g => g.Id).FirstOrDefault(Session.Me.GroupIds.Contains);
         locationId = Session.LastLocationId ?? Guid.Empty;
         requested = [];
-        status = CallStatus.ClosedFirstContact;
-        statusLabel = Session.ListLanes
-            ? Session.StatusChoices.FirstOrDefault(s => NekcaCrm.Core.Lists.CallListMap.StatusFor(s) == CallStatus.ClosedFirstContact) ?? Session.StatusChoices[0]
-            : null;
+        status = CallStatus.AttentionNeeded;
+        statusLabel = Session.ListLanes ? NekcaCrm.Core.Lists.CallListMap.NewCallStatus(Session.StatusChoices) : null;
         receivedAt = Minute(Session.Now.DateTime);
         caller = null;
         matches = [];

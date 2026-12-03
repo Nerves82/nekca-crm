@@ -150,6 +150,7 @@ else if (Session.CallSource is { } source)
         {
             var s = store.Load();
             store.Save(Session.ListLanes ? s with { LaneOrder = order } : s with { AppLaneOrder = order });
+            Session.PrefsChanged();
         }
     }
     private Guid? openId;

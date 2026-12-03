@@ -179,6 +179,15 @@ public sealed partial class CallListMap
         return CallStatus.AttentionNeeded;
     }
 
+    /// <summary>
+    /// The status a new call starts in: the List's "Attention Needed" (by whatever spelling), else its first open status,
+    /// else its first.
+    /// </summary>
+    public static string? NewCallStatus(IReadOnlyList<string> choices) =>
+        choices.FirstOrDefault(s => Squash(s).Contains("attention"))
+        ?? choices.FirstOrDefault(s => StatusFor(s) is not (CallStatus.ClosedFirstContact or CallStatus.ClosedFollowUp))
+        ?? choices.FirstOrDefault();
+
     /// <summary>The List's Call Status choices, in the List's order.</summary>
     public IReadOnlyList<string> StatusChoices => Choices(CallColumn.Status);
 
