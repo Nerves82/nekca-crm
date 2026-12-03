@@ -84,13 +84,14 @@ public static class CallRules
         return i < 0 ? ("", t) : (t[..i], t[(i + 1)..]);
     }
 
-    /// <summary>
-    /// The order cards sit in a lane: open lanes put important calls first, then the longest waiting; Closed shows the
-    /// most recently closed first.
-    /// </summary>
-    public static IEnumerable<CallView> Order(CallLane lane, IEnumerable<CallView> calls) => lane == CallLane.Closed
-        ? calls.OrderByDescending(v => v.Call.ClosedAt ?? v.Call.ReceivedAt)
-        : calls.OrderByDescending(v => v.Call.HighImportance).ThenBy(v => v.Call.ReceivedAt);
+    /// <summary>Cards in every lane: newest call first (by when it came in).</summary>
+    public static IEnumerable<CallView> Order(IEnumerable<CallView> calls) => calls.OrderByDescending(v => v.Call.ReceivedAt).ThenByDescending(v => v.Call.Number);
+
+    /// <summary>The board shows this many days of calls at first; "Load older calls" adds this many more each time.</summary>
+    public const int HistoryDays = 30;
+
+    /// <summary>Whether a call is inside the board's history window.</summary>
+    public static bool InWindow(Call c, DateTimeOffset? since) => since is not { } s || c.ReceivedAt >= s;
 
     /// <summary>A call asked for me (among others or alone) that isn't closed: the banner counts these.</summary>
     public static bool NeedsMe(Call c, StaffMember me) => !c.IsClosed && c.RequestedStaffIds.Contains(me.Id);
@@ -103,6 +104,7 @@ public static class CallRules
         var c = v.Call;
         if (f.ForMe && !c.RequestedStaffIds.Contains(me.Id)) return false;
         if (f.OpenOnly && c.IsClosed) return false;
+        if (!InWindow(c, f.Since)) return false;
         if (f.MyDepartments && !me.GroupIds.Contains(c.DepartmentId)) return false;
         if (f.DepartmentId is { } d && c.DepartmentId != d) return false;
         if (f.ServiceLocationId is { } l && c.ServiceLocationId != l) return false;
@@ -118,7 +120,7 @@ public static class CallRules
         return ContactSearch.Matches(v.Caller, q) || c.Reason.Contains(q, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>"just now", "12m", "3h", "Yesterday", "Mon", "Nov 28".</summary>
+    /// <summary>"just now", "12m", "3h", "Yesterday", "Mon", "Nov 28", "Nov 18, 2025".</summary>
     public static string Age(DateTimeOffset when, DateTimeOffset now)
     {
         var span = now - when;
@@ -128,6 +130,6 @@ public static class CallRules
         if (days == 0) return $"{(int)span.TotalHours}h";
         if (days == 1) return "Yesterday";
         if (days < 7) return when.ToString("ddd");
-        return when.ToString("MMM d");
+        return when.Year == now.Year || days < 180 ? when.ToString("MMM d") : when.ToString("MMM d, yyyy");
     }
 }

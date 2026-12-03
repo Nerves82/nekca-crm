@@ -41,7 +41,9 @@ else if (Session.CallSource is { } source)
 <div class="board @(openId is not null || loggerOpen ? "with-panel" : "")" style="--lanes: @Lanes.Count" @ref="boardEl">
     @foreach (var lane in Lanes)
     {
-        var cards = CallRules.Order(lane.Closed ? CallLane.Closed : CallLane.AttentionNeeded, calls.Where(v => lane.Holds(v.Call))).ToList();
+        var inLane = calls.Where(v => lane.Holds(v.Call)).ToList();
+        var cards = CallRules.Order(inLane.Where(v => CallRules.InWindow(v.Call, Session.HistorySince))).ToList();
+        var older = inLane.Count - cards.Count;
         <section class="lane @(lane.Closed ? "closed" : "")" aria-label="@lane.Title" data-lane="@lane.Key">
             <header>
                 <span>@lane.Title</span>
@@ -76,7 +78,13 @@ else if (Session.CallSource is { } source)
                     </div>
                 </article>
             }
-            @if (cards.Count == 0) { <p class="empty">@(lane.Closed ? $"Nothing in the last {Session.Board.ClosedDays} days." : "Nothing here.")</p> }
+            @if (cards.Count == 0) { <p class="empty">@(lane.Closed && !Session.ListLanes ? $"Nothing in the last {Session.Board.ClosedDays} days." : $"Nothing in the last {Session.HistoryDays} days.")</p> }
+            @if (older > 0)
+            {
+                <button class="load-older" @onclick="LoadOlder" title="Show calls from the @(CallRules.HistoryDays) days before @Session.HistorySince.ToLocalTime().ToString("MMM d")">
+                    Load older calls <span class="sub-inline">(@older before @Session.HistorySince.ToLocalTime().ToString("MMM d"))</span>
+                </button>
+            }
         </section>
     }
 
@@ -198,8 +206,10 @@ else if (Session.CallSource is { } source)
         try
         {
             await Session.RefreshListChoicesAsync();
-            calls = WithPending(await Session.Store.GetBoardAsync(Session.Me, Session.CallFilter with { ClosedDays = Session.Board.ClosedDays }));
-            forMeCount = (await Session.Store.GetBoardAsync(Session.Me, new CallFilter { ForMe = true, ClosedDays = 0 }))
+            // every matching call: the lanes show the history window and offer the rest with "Load older calls".
+            // On a List (one to one) closed calls follow the same window instead of the app's "closed for N days".
+            calls = WithPending(await Session.Store.GetBoardAsync(Session.Me, Session.CallFilter with { ClosedDays = Session.ListLanes ? 36500 : Session.Board.ClosedDays }));
+            forMeCount = (await Session.Store.GetBoardAsync(Session.Me, new CallFilter { ForMe = true, ClosedDays = 0, Since = Session.HistorySince }))
                 .Count(v => !v.Call.IsClosed);
             loadProblem = Session.CallProblem;
             Session.CallsWereRead();
@@ -217,6 +227,12 @@ else if (Session.CallSource is { } source)
 
     private async Task Change(CallFilter f) { Session.CallFilter = f; await Reload(); }
     private Task ToggleForMe() => Change(Session.CallFilter with { ForMe = !Session.CallFilter.ForMe, OpenOnly = false });
+    private void LoadOlder()
+    {
+        Session.HistoryDays += CallRules.HistoryDays;
+        Session.CallsWereRead(); // the banner and counts follow the window
+    }
+
     private Task ShowClosedToo() => Change(Session.CallFilter with { OpenOnly = false });
     private Task ToggleMine() => Change(Session.CallFilter with { MyDepartments = !Session.CallFilter.MyDepartments });
     private Task SetDepartment(ChangeEventArgs e) => Change(Session.CallFilter with { DepartmentId = Guid.TryParse(e.Value as string, out var g) ? g : null });

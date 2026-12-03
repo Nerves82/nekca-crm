@@ -2,6 +2,7 @@ using System.Text.Json;
 using NekcaCrm.Core;
 using NekcaCrm.Core.Lists;
 using NekcaCrm.Core.Model;
+using NekcaCrm.Core.Rules;
 using NekcaCrm.Core.Storage;
 using NekcaCrm.Core.TestData;
 
@@ -26,6 +27,25 @@ public class CallListTests
     }
 
     private static readonly CallFilter All = new() { ClosedDays = 30 };
+
+    [Fact]
+    public async Task Old_rows_keep_their_own_department_and_stay_out_of_the_month_window()
+    {
+        var s = await Make(change: l => l.WithOldRows(Now));
+        var all = await s.Store.GetBoardAsync(s.Me, new CallFilter { ClosedDays = 36500 });
+        var groups = await s.Store.GetGroupsAsync();
+        // a department that's no longer a choice shows as the List has it (retired, so it isn't offered for new calls)
+        var gone = all.Single(v => v.Call.Reason.Contains("75 days")).Call.DepartmentId;
+        Assert.Equal("AA Weatherization", groups.Single(g => g.Id == gone).Name);
+        Assert.True(groups.Single(g => g.Id == gone).Retired);
+        // no department at all stays empty
+        Assert.Equal(Guid.Empty, all.Single(v => v.Call.Reason.Contains("200 days")).Call.DepartmentId);
+
+        var month = await s.Store.GetBoardAsync(s.Me, new CallFilter { ClosedDays = 36500, Since = Now.AddDays(-CallRules.HistoryDays) });
+        Assert.DoesNotContain(month, v => v.Call.Reason.StartsWith("Old test call"));
+        var twoMonths = await s.Store.GetBoardAsync(s.Me, new CallFilter { ClosedDays = 36500, Since = Now.AddDays(-2 * CallRules.HistoryDays) });
+        Assert.Single(twoMonths, v => v.Call.Reason.StartsWith("Old test call"));
+    }
 
     [Fact]
     public async Task The_board_shows_the_lists_calls_with_the_apps_departments()
