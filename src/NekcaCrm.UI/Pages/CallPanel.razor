@@ -40,8 +40,12 @@
             @if (c.ClosedAt is { } closedAt) { <dt>Closed</dt><dd>@closedAt.ToLocalTime().ToString("ddd MMM d, h:mm tt") by @Session.StaffName(c.ClosedBy ?? Guid.Empty)</dd> }
         </dl>
 
-        <button class="link" @onclick="() => editing = !editing">@(editing ? "Hide who it's for, importance, location" : "Change who it's for, importance, location")</button>
-        @if (editing)
+        @* the large view shows everything; only the narrow side panel can tuck the details away *@
+        @if (!Session.CallPanelExpanded)
+        {
+            <button class="link" @onclick="() => editing = !editing">@(editing ? "Hide who it's for, importance, location" : "Change who it's for, importance, location")</button>
+        }
+        @if (editing || Session.CallPanelExpanded)
         {
         @* each change saves on its own, like notes and status do; no Save button to hunt for *@
         <div class="edit">
@@ -62,10 +66,33 @@
             <p class="save-state @(saveState == "Saved" ? "ok" : "")" aria-live="polite">@(saveState ?? "Changes here save as you make them.")</p>
         </div>
         }
-        @if (c.RequestedStaffIds.Count > 0 && !editing) { <p class="note">For @string.Join(", ", c.RequestedStaffIds.Select(Session.StaffName))@(c.ServiceLocationId is not null ? $" · {Session.LocationName(c.ServiceLocationId)}" : "")</p> }
+        @if (c.RequestedStaffIds.Count > 0 && !editing && !Session.CallPanelExpanded) { <p class="note">For @string.Join(", ", c.RequestedStaffIds.Select(Session.StaffName))@(c.ServiceLocationId is not null ? $" · {Session.LocationName(c.ServiceLocationId)}" : "")</p> }
 
         </div>
         <div class="col-side">
+        <h3>Appointment</h3>
+        @if (makingAppointment)
+        {
+            <AppointmentPicker Initial="c.Appointment" DefaultWith="c.RequestedStaffIds" DepartmentId="c.DepartmentId"
+                               OnSave="SaveAppointment" Cancel="() => makingAppointment = false" />
+        }
+        else if (c.Appointment is { } appt)
+        {
+            <div class="appt-card">
+                <div class="appt-when">📅 @appt.Start.ToString("ddd MMM d") · @appt.Start.ToString("h:mm")–@appt.End.ToString("h:mm tt")</div>
+                <div class="sub-inline">@string.Join(" · ", new[] { appt.Where, appt.People.Count > 0 ? "with " + string.Join(", ", appt.People) : "" }.Where(x => x.Length > 0))</div>
+                <div class="row actions">
+                    <a class="teams-btn" href="@TeamsMeeting(view, appt)" title="Opens a new Teams meeting filled in with this call's details; nothing is sent until you press Save in Teams">Create in Teams</a>
+                    <button @onclick="() => makingAppointment = true">Change</button>
+                    <button class="link" @onclick="() => SaveAppointment(null)">Remove</button>
+                </div>
+            </div>
+        }
+        else
+        {
+            <button @onclick="() => makingAppointment = true">📅 Log appointment</button>
+        }
+
         <h3>Follow-up notes</h3>
         @if (c.Notes.Count == 0) { <p class="note">None yet.</p> }
         <ol class="events">
@@ -215,6 +242,33 @@
     private Task Move(CallStatus s) => Run(() => Session.Store.MoveCallAsync(Session.Me, CallId, s));
 
     private string? saveState;
+    private bool makingAppointment;
+
+    private Task SaveAppointment(Appointment? a) => Run(async () =>
+    {
+        await Session.Store.SetAppointmentAsync(Session.Me, CallId, a);
+        makingAppointment = false;
+    });
+
+    /// <summary>A new Teams meeting with this call's details; the people it's with are invited by their email.</summary>
+    private string TeamsMeeting(CallView v, Appointment a)
+    {
+        var c = v.Call;
+        var lines = new List<string>
+        {
+            $"Appointment from call #{c.Number} ({c.ReceivedAt.ToLocalTime():MMM d, h:mm tt})",
+            $"Caller: {v.Caller.DisplayName}",
+        };
+        if (v.Caller.Phone is { } phone) lines.Add($"Phone: {Phone.Format(phone)}");
+        if (v.Caller.Address.Town.Length > 0) lines.Add($"Town: {v.Caller.Address.Town}");
+        lines.Add($"Department: {Session.GroupName(c.DepartmentId)}");
+        lines.Add($"Reason: {c.Reason}");
+        if (c.Details is { Length: > 0 } d) lines.Add($"Details: {d}");
+        if (c.RequestedStaffIds.Count > 0) lines.Add($"Asked for: {string.Join(", ", c.RequestedStaffIds.Select(Session.StaffName))}");
+        if (a.Where.Length > 0) lines.Add($"Where: {a.Where}");
+        var emails = a.People.Select(n => Session.Staff.FirstOrDefault(s => string.Equals(s.Name, n, StringComparison.OrdinalIgnoreCase))?.Email).OfType<string>();
+        return TeamsLinks.NewMeeting(a, $"{v.Caller.DisplayName}: {c.Reason}", string.Join("\n", lines), emails, Session.TimeZone);
+    }
 
     private async Task SaveChanges()
     {

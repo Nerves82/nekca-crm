@@ -145,6 +145,7 @@ public sealed partial class CallListMap
             HighImportance = Bool(item, CallColumn.HighImportance),
             FromVoicemail = Bool(item, CallColumn.FromVoicemail),
             Notes = notes,
+            Appointment = AppointmentTag.Parse(Text(item, CallColumn.AdditionalFollowUp)),
             LoggedAt = received,
             UpdatedAt = item.Modified,
             ClosedAt = closed ? item.Modified : null,
@@ -299,7 +300,7 @@ public sealed partial class CallListMap
         foreach (var raw in text.ReplaceLineEndings("\n").Split('\n'))
         {
             var line = raw.Trim();
-            if (line.Length == 0) continue;
+            if (line.Length == 0 || AppointmentTag.IsTag(line)) continue;
             var m = NoteLine().Match(line);
             if (m.Success)
             {
@@ -377,8 +378,19 @@ public sealed partial class CallListMap
             return f;
         }
         var lines = call.Notes.Skip(1).Select(n => FormatNote(n.At, NameOf(n.By), n.Text)).Append(FormatNote(now, me.Name, text));
-        Set(f, CallColumn.AdditionalFollowUp, string.Join("\n", lines));
+        // the appointment line lives in the same field: keep it
+        Set(f, CallColumn.AdditionalFollowUp, AppointmentTag.Set(string.Join("\n", lines), call.Appointment));
         SetPerson(f, CallColumn.FollowedUpBy, lookupForMe, me.Name);
+        return f;
+    }
+
+    /// <summary>Sets or clears the appointment line in "Additional Follow Up", leaving the rest of the field as it is.</summary>
+    public Dictionary<string, object?> AppointmentFields(ListItem item, Appointment? appointment)
+    {
+        if (!Has(CallColumn.AdditionalFollowUp))
+            throw new ListException("The List has no \"Additional Follow Up\" column to keep appointments in.");
+        var f = new Dictionary<string, object?>();
+        Set(f, CallColumn.AdditionalFollowUp, AppointmentTag.Set(Text(item, CallColumn.AdditionalFollowUp), appointment));
         return f;
     }
 

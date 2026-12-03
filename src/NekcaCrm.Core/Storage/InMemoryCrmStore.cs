@@ -485,6 +485,18 @@ public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore
         }
     }
 
+    public Task<CallView> SetAppointmentAsync(StaffMember me, Guid callId, Appointment? appointment)
+    {
+        lock (gate)
+        {
+            var (i, c) = RequireCall(me, callId);
+            if (appointment is { Minutes: <= 0 }) throw new CrmException("An appointment needs a length.");
+            c = c with { Appointment = appointment, UpdatedAt = Now };
+            calls[i] = c;
+            return Task.FromResult(new CallView(c, contacts[c.ContactId]));
+        }
+    }
+
     public Task<IReadOnlyList<Call>> GetCallsForContactAsync(StaffMember me, Guid contactId)
     {
         lock (gate)
