@@ -20,7 +20,7 @@
         <div class="caller-found">
             <div><strong>@view.Caller.DisplayName</strong></div>
             <div>@Phone.Format(view.Caller.Phone)@(view.Caller.Address.Town.Length > 0 ? $" · {view.Caller.Address.Town}" : "")</div>
-            @if (Access.CanSee(Session.Me, view.Caller))
+            @if (view.CallerSaved && Access.CanSee(Session.Me, view.Caller))
             {
                 <button class="link" @onclick="() => Session.Show(Screen.Contact, view.Caller.Id)">Open contact</button>
             }

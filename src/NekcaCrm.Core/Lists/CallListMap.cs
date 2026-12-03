@@ -1,0 +1,405 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using NekcaCrm.Core.Model;
+using NekcaCrm.Core.Rules;
+
+namespace NekcaCrm.Core.Lists;
+
+/// <summary>The call log's columns, by the names people see in the List.</summary>
+public enum CallColumn
+{
+    CallId, AnsweredBy, ReceivedAt, Department, CallerName, CallerPhone, CallerTown, Reason, RequestedStaff, Status,
+    FollowUpNote, FollowedUpBy, AdditionalFollowUp, ServiceLocation, HighImportance, FromVoicemail,
+}
+
+/// <summary>
+/// Turns rows of the phone log List into calls and back. Columns are found by the names people see ("Call Status"), so a
+/// copy of the List with the same columns works without setup. A call's id comes from the row's id, a caller's from
+/// their phone number, a department's and location's from the List's choices, so they stay the same between loads.
+/// </summary>
+public sealed partial class CallListMap
+{
+    public static readonly IReadOnlyDictionary<CallColumn, string> DisplayNames = new Dictionary<CallColumn, string>
+    {
+        [CallColumn.CallId] = "Call ID",
+        [CallColumn.AnsweredBy] = "Call Answered By",
+        [CallColumn.ReceivedAt] = "Call Date and Time",
+        [CallColumn.Department] = "Department",
+        [CallColumn.CallerName] = "Name of Caller",
+        [CallColumn.CallerPhone] = "Caller Phone Number",
+        [CallColumn.CallerTown] = "Town of Caller",
+        [CallColumn.Reason] = "Reason for Call",
+        [CallColumn.RequestedStaff] = "NEKCA Staff Caller Requested",
+        [CallColumn.Status] = "Call Status",
+        [CallColumn.FollowUpNote] = "Follow Up Note",
+        [CallColumn.FollowedUpBy] = "Followed Up By",
+        [CallColumn.AdditionalFollowUp] = "Additional Follow Up",
+        [CallColumn.ServiceLocation] = "Service Location",
+        [CallColumn.HighImportance] = "High Importance",
+        [CallColumn.FromVoicemail] = "Originated From a VM",
+    };
+
+    /// <summary>Without these the board can't work.</summary>
+    public static readonly CallColumn[] Required =
+        [CallColumn.ReceivedAt, CallColumn.Department, CallColumn.CallerName, CallColumn.CallerPhone, CallColumn.Reason, CallColumn.Status];
+
+    private readonly Dictionary<CallColumn, ListColumn> columns;
+    private readonly IReadOnlyDictionary<int, ListUser> users;
+    private readonly IReadOnlyDictionary<int, StaffMember> staffByLookup;
+
+    public IReadOnlyList<string> Missing { get; }
+    public IReadOnlyList<StaffGroup> Departments { get; }
+    public IReadOnlyList<ServiceLocation> Locations { get; }
+    public IReadOnlyList<StaffMember> Staff { get; }
+
+    /// <param name="knownGroups">The app's departments; a List choice with the same name reuses its id.</param>
+    /// <param name="knownLocations">The same for service locations.</param>
+    /// <param name="isAdmin">Who may change Settings, by email.</param>
+    public CallListMap(IReadOnlyList<ListColumn> listColumns, IReadOnlyList<ListUser> siteUsers,
+        IReadOnlyList<StaffGroup>? knownGroups = null, IReadOnlyList<ServiceLocation>? knownLocations = null, Func<string?, bool>? isAdmin = null)
+    {
+        columns = [];
+        foreach (var (key, display) in DisplayNames)
+        {
+            var match = listColumns.FirstOrDefault(c => Same(c.DisplayName, display))
+                ?? listColumns.FirstOrDefault(c => Same(c.Name, display));
+            if (match is not null) columns[key] = match;
+        }
+        Missing = Required.Where(r => !columns.ContainsKey(r)).Select(r => DisplayNames[r]).ToList();
+
+        users = siteUsers.GroupBy(u => u.LookupId).ToDictionary(g => g.Key, g => g.First());
+        // trial: the List's own permissions decide who sees what, so everyone signed in sees every call
+        Staff = siteUsers.Where(u => !string.IsNullOrWhiteSpace(u.Email))
+            .Select(u => new StaffMember { Id = StableId("user", u.LookupId.ToString(CultureInfo.InvariantCulture)), Name = u.Name, Email = u.Email, SeesAllCalls = true, IsAdmin = isAdmin?.Invoke(u.Email) ?? false })
+            .OrderBy(s => s.Name).ToList();
+        staffByLookup = siteUsers.Where(u => !string.IsNullOrWhiteSpace(u.Email))
+            .ToDictionary(u => u.LookupId, u => Staff.First(s => s.Id == StableId("user", u.LookupId.ToString(CultureInfo.InvariantCulture))));
+
+        Departments = Choices(CallColumn.Department)
+            .Select(choice =>
+            {
+                var name = Model.Departments.FromListChoice(choice) ?? choice.Trim();
+                return knownGroups?.FirstOrDefault(g => Same(g.Name, name)) ?? new StaffGroup(StableId("dept", name), name);
+            }).DistinctBy(g => g.Id).ToList();
+        Locations = Choices(CallColumn.ServiceLocation)
+            .Select(choice => knownLocations?.FirstOrDefault(l => Same(l.Name, choice)) ?? new ServiceLocation(StableId("loc", choice), choice.Trim()))
+            .DistinctBy(l => l.Id).ToList();
+    }
+
+    public bool Has(CallColumn c) => columns.ContainsKey(c);
+    public ListColumn? Column(CallColumn c) => columns.GetValueOrDefault(c);
+    private IReadOnlyList<string> Choices(CallColumn c) => columns.TryGetValue(c, out var col) ? col.Choices : [];
+
+    /// <summary>The signed-in person as a staff member (matched by email).</summary>
+    public StaffMember? StaffFor(string? email) =>
+        email is null ? null : Staff.FirstOrDefault(s => string.Equals(s.Email, email, StringComparison.OrdinalIgnoreCase));
+
+    // ---------- reading ----------
+
+    /// <summary>A List row as a call and its caller.</summary>
+    public CallView Read(ListItem item)
+    {
+        var name = Text(item, CallColumn.CallerName);
+        var phone = Phone.Normalize(Text(item, CallColumn.CallerPhone));
+        var town = Text(item, CallColumn.CallerTown);
+        var dept = DepartmentFor(Text(item, CallColumn.Department));
+        var answeredBy = Person(item, CallColumn.AnsweredBy);
+        var followedUpBy = Person(item, CallColumn.FollowedUpBy);
+        var received = Date(item, CallColumn.ReceivedAt) ?? item.Modified;
+
+        var notes = new List<CallNote>();
+        if (Text(item, CallColumn.FollowUpNote) is { Length: > 0 } first)
+            notes.Add(new CallNote(StableId("note", $"{item.Id}/0"), followedUpBy ?? Guid.Empty, item.Modified, first));
+        notes.AddRange(ParseAdditional(item.Id, Text(item, CallColumn.AdditionalFollowUp), received));
+
+        var status = StatusFor(Text(item, CallColumn.Status), notes.Count > 0);
+        var closed = status is CallStatus.ClosedFirstContact or CallStatus.ClosedFollowUp;
+        var (firstName, lastName) = CallRules.SplitName(name);
+        var caller = new Contact
+        {
+            Id = CallerId(phone, name), Kind = ContactKind.Client, FirstName = firstName, LastName = lastName, Phone = phone,
+            Address = new Address(Town: town), GroupIds = dept is null ? new HashSet<Guid>() : new HashSet<Guid> { dept.Id },
+            CreatedAt = received, UpdatedAt = item.Modified,
+        };
+        var call = new Call
+        {
+            Id = CallId(item.Id),
+            Number = CallNumber(item),
+            ListId = item.Id,
+            ContactId = caller.Id,
+            DepartmentId = dept?.Id ?? Guid.Empty,
+            AnsweredBy = answeredBy ?? Guid.Empty,
+            ReceivedAt = received,
+            Reason = Text(item, CallColumn.Reason) is { Length: > 0 } r ? r : "(no reason given)",
+            RequestedStaffId = Person(item, CallColumn.RequestedStaff),
+            Status = status,
+            ServiceLocationId = LocationFor(Text(item, CallColumn.ServiceLocation))?.Id,
+            HighImportance = Bool(item, CallColumn.HighImportance),
+            FromVoicemail = Bool(item, CallColumn.FromVoicemail),
+            Notes = notes,
+            LoggedAt = received,
+            UpdatedAt = item.Modified,
+            ClosedAt = closed ? item.Modified : null,
+            ClosedBy = closed ? (followedUpBy ?? answeredBy) : null,
+        };
+        return new CallView(call, caller);
+    }
+
+    private int CallNumber(ListItem item) =>
+        Has(CallColumn.CallId) && item[columns[CallColumn.CallId].Name] is { } v
+            && int.TryParse(Convert.ToString(v, CultureInfo.InvariantCulture)?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n > 0
+            ? n : item.Id;
+
+    private StaffGroup? DepartmentFor(string choice) =>
+        choice.Length == 0 ? null
+        : Departments.FirstOrDefault(d => Same(d.Name, Model.Departments.FromListChoice(choice) ?? choice))
+            ?? new StaffGroup(StableId("dept", choice), choice);
+
+    private ServiceLocation? LocationFor(string choice) =>
+        choice.Length == 0 ? null : Locations.FirstOrDefault(l => Same(l.Name, choice)) ?? new ServiceLocation(StableId("loc", choice), choice);
+
+    /// <summary>
+    /// The List has three statuses. "Attention Needed" with a follow-up note shows as In progress (someone has picked it
+    /// up), unless the List has its own "In Progress" choice.
+    /// </summary>
+    public CallStatus StatusFor(string choice, bool hasNotes)
+    {
+        var c = Squash(choice);
+        if (c.Contains("firstcontact")) return CallStatus.ClosedFirstContact;
+        if (c.Contains("closed")) return CallStatus.ClosedFollowUp;
+        if (c.Contains("progress")) return CallStatus.InProgress;
+        return hasNotes && !HasInProgressChoice ? CallStatus.InProgress : CallStatus.AttentionNeeded;
+    }
+
+    public bool HasInProgressChoice => Choices(CallColumn.Status).Any(c => Squash(c).Contains("progress"));
+
+    private string Text(ListItem item, CallColumn c) =>
+        columns.TryGetValue(c, out var col) && item[col.Name] is { } v ? (Convert.ToString(v, CultureInfo.InvariantCulture) ?? "").Trim() : "";
+
+    private bool Bool(ListItem item, CallColumn c) =>
+        columns.TryGetValue(c, out var col) && item[col.Name] switch
+        {
+            bool b => b,
+            string s => Squash(s) is "yes" or "true" or "1",
+            double d => d != 0,
+            _ => false,
+        };
+
+    private DateTimeOffset? Date(ListItem item, CallColumn c) =>
+        columns.TryGetValue(c, out var col) ? item[col.Name] switch
+        {
+            DateTimeOffset d => d,
+            DateTime d => new DateTimeOffset(d),
+            string s when DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var d) => d,
+            _ => null,
+        } : null;
+
+    /// <summary>A person column (or a text column holding a name) as a staff id.</summary>
+    private Guid? Person(ListItem item, CallColumn c)
+    {
+        if (!columns.TryGetValue(c, out var col)) return null;
+        if (col.Type == ListColumnType.Person)
+        {
+            var raw = item[col.Name + "LookupId"];
+            var id = raw switch { int i => i, double d => (int)d, string s when int.TryParse(s, out var i) => i, _ => (int?)null };
+            return id is { } lookup && staffByLookup.TryGetValue(lookup, out var s2) ? s2.Id
+                : id is { } other ? StableId("user", other.ToString(CultureInfo.InvariantCulture)) : null;
+        }
+        var text = Text(item, c);
+        return text.Length == 0 ? null : Staff.FirstOrDefault(s => Same(s.Name, text) || Same(s.Email, text))?.Id;
+    }
+
+    // ---------- notes ----------
+
+    /// <summary>"Dec 2 3:04 PM · Pat Example: Called back" — one line per note after the first, in "Additional Follow Up".</summary>
+    [GeneratedRegex(@"^(?<when>[A-Z][a-z]{2} \d{1,2} \d{1,2}:\d{2} [AP]M) · (?<who>[^:]{1,80}): (?<text>.*)$")]
+    private static partial Regex NoteLine();
+
+    public static string FormatNote(DateTimeOffset at, string who, string text) =>
+        $"{at.ToLocalTime().ToString("MMM d h:mm tt", CultureInfo.InvariantCulture)} · {who}: {text.ReplaceLineEndings(" ").Trim()}";
+
+    private IEnumerable<CallNote> ParseAdditional(int itemId, string text, DateTimeOffset received)
+    {
+        if (text.Length == 0) yield break;
+        var i = 1;
+        var pending = new List<(DateTimeOffset At, Guid By, StringBuilder Text)>();
+        foreach (var raw in text.ReplaceLineEndings("\n").Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0) continue;
+            var m = NoteLine().Match(line);
+            if (m.Success)
+            {
+                var at = DateTime.TryParseExact(m.Groups["when"].Value, "MMM d h:mm tt", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+                    ? NearestYear(d, received) : received;
+                var who = m.Groups["who"].Value.Trim();
+                var by = Staff.FirstOrDefault(s => Same(s.Name, who))?.Id ?? StableId("name", who);
+                pending.Add((at, by, new StringBuilder(m.Groups["text"].Value)));
+            }
+            else if (pending.Count > 0) pending[^1].Text.Append(' ').Append(line);
+            else pending.Add((received, Guid.Empty, new StringBuilder(line)));
+        }
+        foreach (var p in pending) yield return new CallNote(StableId("note", $"{itemId}/{i++}"), p.By, p.At, p.Text.ToString());
+    }
+
+    /// <summary>The note line has no year: use the one that puts it closest after the call came in.</summary>
+    private static DateTimeOffset NearestYear(DateTime noYear, DateTimeOffset received)
+    {
+        var local = received.ToLocalTime();
+        var guess = new DateTimeOffset(new DateTime(local.Year, noYear.Month, Math.Min(noYear.Day, DateTime.DaysInMonth(local.Year, noYear.Month)), noYear.Hour, noYear.Minute, 0), local.Offset);
+        return guess < local.AddDays(-1) ? guess.AddYears(1) : guess;
+    }
+
+    // ---------- writing ----------
+
+    /// <summary>Fields for a new row.</summary>
+    public Dictionary<string, object?> NewItem(CallEntry entry, Contact? caller, StaffMember me, DateTimeOffset now, int? lookupForMe)
+    {
+        var f = new Dictionary<string, object?>();
+        Set(f, CallColumn.ReceivedAt, (entry.ReceivedAt ?? now).ToUniversalTime());
+        Set(f, CallColumn.CallerName, caller?.DisplayName ?? entry.CallerName.Trim());
+        Set(f, CallColumn.CallerPhone, Phone.Format(caller?.Phone ?? Phone.Normalize(entry.Phone)));
+        var town = caller?.Address.Town is { Length: > 0 } t ? t : entry.Town.Trim();
+        if (town.Length > 0) SetChoiceOrText(f, CallColumn.CallerTown, town);
+        SetDepartment(f, entry.DepartmentId);
+        Set(f, CallColumn.Reason, entry.Reason.Trim());
+        // the List has no details column, so details ride along with the reason
+        if (!string.IsNullOrWhiteSpace(entry.Details)) Set(f, CallColumn.Reason, $"{entry.Reason.Trim()} — {entry.Details.Trim()}");
+        SetPerson(f, CallColumn.AnsweredBy, lookupForMe, me.Name);
+        if (entry.RequestedStaffId is { } r) SetPerson(f, CallColumn.RequestedStaff, LookupFor(r), Staff.FirstOrDefault(s => s.Id == r)?.Name);
+        SetStatus(f, entry.Status);
+        if (entry.ServiceLocationId is { } loc && Locations.FirstOrDefault(l => l.Id == loc) is { } l) SetChoiceOrText(f, CallColumn.ServiceLocation, l.Name);
+        Set(f, CallColumn.HighImportance, entry.HighImportance);
+        Set(f, CallColumn.FromVoicemail, entry.FromVoicemail);
+        return f;
+    }
+
+    /// <summary>Fields that set a call's status; In progress without its own choice is Attention Needed plus a note.</summary>
+    public Dictionary<string, object?> StatusFields(CallStatus status)
+    {
+        var f = new Dictionary<string, object?>();
+        SetStatus(f, status);
+        return f;
+    }
+
+    /// <summary>Fields after adding a note: the first goes in "Follow Up Note", later ones are lines in "Additional Follow Up".</summary>
+    public Dictionary<string, object?> NoteFields(Call call, StaffMember me, int? lookupForMe, DateTimeOffset now, string text)
+    {
+        var f = new Dictionary<string, object?>();
+        var first = call.Notes.Count == 0 || !Has(CallColumn.AdditionalFollowUp);
+        if (first && Has(CallColumn.FollowUpNote))
+        {
+            var existing = call.Notes.Count == 0 ? "" : call.Notes[0].Text + " ";
+            Set(f, CallColumn.FollowUpNote, (existing + text.Trim()).Trim());
+            SetPerson(f, CallColumn.FollowedUpBy, lookupForMe, me.Name);
+            return f;
+        }
+        var lines = call.Notes.Skip(1).Select(n => FormatNote(n.At, NameOf(n.By), n.Text)).Append(FormatNote(now, me.Name, text));
+        Set(f, CallColumn.AdditionalFollowUp, string.Join("\n", lines));
+        SetPerson(f, CallColumn.FollowedUpBy, lookupForMe, me.Name);
+        return f;
+    }
+
+    public Dictionary<string, object?> DetailFields(Guid? requestedStaffId, bool highImportance, bool fromVoicemail, Guid? serviceLocationId)
+    {
+        var f = new Dictionary<string, object?>();
+        if (requestedStaffId is { } r) SetPerson(f, CallColumn.RequestedStaff, LookupFor(r), Staff.FirstOrDefault(s => s.Id == r)?.Name);
+        else if (Has(CallColumn.RequestedStaff)) Clear(f, CallColumn.RequestedStaff);
+        Set(f, CallColumn.HighImportance, highImportance);
+        Set(f, CallColumn.FromVoicemail, fromVoicemail);
+        if (serviceLocationId is { } loc && Locations.FirstOrDefault(l => l.Id == loc) is { } l) SetChoiceOrText(f, CallColumn.ServiceLocation, l.Name);
+        else if (serviceLocationId is null && Has(CallColumn.ServiceLocation)) Clear(f, CallColumn.ServiceLocation);
+        return f;
+    }
+
+    public int? LookupFor(Guid staffId) => staffByLookup.FirstOrDefault(kv => kv.Value.Id == staffId) is { Value: not null } kv ? kv.Key : null;
+    public int? LookupForEmail(string? email) =>
+        email is null ? null : users.Values.FirstOrDefault(u => string.Equals(u.Email, email, StringComparison.OrdinalIgnoreCase))?.LookupId;
+
+    private string NameOf(Guid staffId) => Staff.FirstOrDefault(s => s.Id == staffId)?.Name ?? "Someone";
+
+    private void Set(Dictionary<string, object?> f, CallColumn c, object? value)
+    {
+        if (!columns.TryGetValue(c, out var col) || col.ReadOnly) return;
+        f[col.Name] = col.Type switch
+        {
+            ListColumnType.Boolean => value,
+            ListColumnType.Choice when value is bool b => ChoiceFor(col, b ? "Yes" : "No"),
+            ListColumnType.Text or ListColumnType.Note when value is bool b => b ? "Yes" : "No",
+            _ => value,
+        };
+    }
+
+    private void Clear(Dictionary<string, object?> f, CallColumn c)
+    {
+        var col = columns[c];
+        f[col.Type == ListColumnType.Person ? col.Name + "LookupId" : col.Name] = null;
+    }
+
+    private void SetDepartment(Dictionary<string, object?> f, Guid departmentId)
+    {
+        if (!columns.TryGetValue(CallColumn.Department, out var col)) return;
+        var dept = Departments.FirstOrDefault(d => d.Id == departmentId) ?? throw new ListException("That department isn't one of the List's choices.");
+        f[col.Name] = col.Choices.FirstOrDefault(ch => Same(Model.Departments.FromListChoice(ch) ?? ch, dept.Name)) ?? dept.Name;
+    }
+
+    private void SetChoiceOrText(Dictionary<string, object?> f, CallColumn c, string value)
+    {
+        if (!columns.TryGetValue(c, out var col) || col.ReadOnly) return;
+        if (col.Type == ListColumnType.Choice)
+        {
+            var choice = col.Choices.FirstOrDefault(ch => Same(ch, value));
+            if (choice is null && !col.AllowsFillIn)
+                throw new ListException($"\"{value}\" isn't one of the choices for {col.DisplayName} in the List.");
+            f[col.Name] = choice ?? value;
+        }
+        else f[col.Name] = value;
+    }
+
+    private static string? ChoiceFor(ListColumn col, string value) => col.Choices.FirstOrDefault(ch => Same(ch, value)) ?? value;
+
+    private void SetStatus(Dictionary<string, object?> f, CallStatus status)
+    {
+        if (!columns.TryGetValue(CallColumn.Status, out var col)) return;
+        string Pick(string want, string fallback) => col.Choices.FirstOrDefault(c => Squash(c).Contains(want)) ?? fallback;
+        f[col.Name] = status switch
+        {
+            CallStatus.ClosedFirstContact => Pick("firstcontact", "Closed on First Contact"),
+            CallStatus.ClosedFollowUp => Pick("followup", "Closed on Follow Up"),
+            CallStatus.InProgress when HasInProgressChoice => Pick("progress", "In Progress"),
+            _ => Pick("attention", "Attention Needed"),
+        };
+    }
+
+    private void SetPerson(Dictionary<string, object?> f, CallColumn c, int? lookupId, string? name)
+    {
+        if (!columns.TryGetValue(c, out var col) || col.ReadOnly) return;
+        if (col.Type == ListColumnType.Person)
+        {
+            // a person the site doesn't know can't go in a person column; leave it rather than fail the call
+            if (lookupId is { } id) f[col.Name + "LookupId"] = id.ToString(CultureInfo.InvariantCulture);
+        }
+        else if (name is not null) f[col.Name] = name;
+    }
+
+    // ---------- ids ----------
+
+    public static Guid CallId(int itemId) => StableId("call", itemId.ToString(CultureInfo.InvariantCulture));
+    public static int? ItemId(Call call) => call.ListId;
+
+    /// <summary>Callers are told apart by phone number (or by name when there is none).</summary>
+    public static Guid CallerId(string? phone, string name) => phone is not null ? StableId("phone", phone) : StableId("caller", Squash(name));
+
+    public static Guid StableId(string kind, string key)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"nekca-crm-list/{kind}/{key.ToLowerInvariant()}"));
+        hash[7] = (byte)((hash[7] & 0x0F) | 0x50);
+        hash[8] = (byte)((hash[8] & 0x3F) | 0x80);
+        return new Guid(hash.AsSpan(0, 16));
+    }
+
+    private static bool Same(string? a, string? b) => a is not null && b is not null && Squash(a) == Squash(b);
+    private static string Squash(string s) => new(s.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+}

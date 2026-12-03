@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using NekcaCrm.Core;
+using NekcaCrm.Core.Lists;
 using NekcaCrm.Core.Storage;
 using NekcaCrm.Core.TestData;
 using NekcaCrm.UI.Services;
@@ -21,9 +22,17 @@ public partial class MainWindow : Window
         var host = new HostInfo(AppVersion());
         services.AddSingleton(host);
         services.AddSingleton(TimeProvider.System);
-        // Until the web API exists, the app runs on made-up data held in memory (nothing is saved).
-        var store = new InMemoryCrmStore(TimeProvider.System, FakeCrmData.Generate(DateTimeOffset.Now));
-        services.AddSingleton<ICrmStore>(store);
+        // Until the web API exists, the app runs on made-up data held in memory (nothing is saved) ...
+        var lists = new CallListHosting();
+        services.AddSingleton<ICallListSettingsStore>(lists);
+        var listSettings = lists.Load();
+        var useList = listSettings.UseList && !listSettings.Problems().Any();
+        var data = FakeCrmData.Generate(DateTimeOffset.Now);
+        var own = new InMemoryCrmStore(TimeProvider.System, useList ? data with { Calls = [] } : data);
+        // ... except the call log, which can live on a Microsoft List during the trial (Settings > Call log source)
+        ICrmStore store = useList ? new ListCallStore(own, lists.Connect(listSettings), listSettings, TimeProvider.System) : own;
+        StartupLog.Write(useList ? "Call log: Microsoft List (trial)" : "Call log: the app's own data");
+        services.AddSingleton(store);
         services.AddSingleton<CrmSession>();
 
         Resources.Add("services", services.BuildServiceProvider());

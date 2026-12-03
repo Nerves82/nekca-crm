@@ -2,6 +2,17 @@ using NekcaCrm.Core.Model;
 
 namespace NekcaCrm.Core.Storage;
 
+/// <summary>A store that knows who is signed in (the Microsoft List trial), instead of the preview's "Using as" picker.</summary>
+public interface ISignedInStore
+{
+    /// <summary>The signed-in person, or null when signing in or connecting failed (see <see cref="Problem"/>).</summary>
+    Task<StaffMember?> GetSignedInAsync();
+    /// <summary>Why the store can't reach its data right now, in words staff can act on; null when all is well.</summary>
+    string? Problem { get; }
+    /// <summary>Where the calls come from, e.g. "Microsoft List: Phone Log TEST".</summary>
+    string Source { get; }
+}
+
 /// <summary>Refused: the staff member may not see or change this, or the data has problems.</summary>
 public sealed class CrmException(string message) : Exception(message);
 

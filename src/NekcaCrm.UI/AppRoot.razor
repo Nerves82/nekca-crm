@@ -17,6 +17,12 @@
                 <button class="@(Session.Screen == Screen.Settings ? "active" : "")" @onclick="() => Session.Show(Screen.Settings)">Settings</button>
             }
         </nav>
+        @if (Session.SignedIn)
+        {
+            <span class="acting" title="@Session.Me.Email">Signed in as @Session.Me.Name</span>
+        }
+        else
+        {
         <label class="acting">
             Using as
             <select value="@Session.Me.Id" @onchange="e => Session.ActAs(Guid.Parse((string)e.Value!))">
@@ -26,6 +32,7 @@
                 }
             </select>
         </label>
+        }
     }
     <span class="version">v@(Host.AppVersion)</span>
 </header>

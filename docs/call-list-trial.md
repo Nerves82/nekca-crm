@@ -1,0 +1,81 @@
+# Call log on a Microsoft List (trial)
+
+During the trial the call board reads and writes the phone log Microsoft List directly. The List is the only copy of the
+calls: nothing is copied to the CRM's database, and anything changed in Lists shows on the board within 20 seconds.
+Each person signs in with their own Microsoft account, so the CRM can only do what they could already do in Lists.
+
+Test against a copy first ("Phone Log TEST", made-up calls only), then point Settings at the real List.
+
+## 1. Make the test List
+
+In Microsoft Lists: **New list > From existing list**, pick the phone log, name it **Phone Log TEST**. That copies the
+columns, not the rows. Add a few made-up calls (555 phone numbers, fake names).
+
+Best on the same site as the real phone log, so the trial uses the same permissions; a List in your OneDrive works for
+testing on your own.
+
+The **site address** is the part of the List's address before `/Lists/`, for example
+`https://yourorg.sharepoint.com/sites/FrontDesk` or, for a OneDrive, `https://yourorg-my.sharepoint.com/personal/your_name_yourorg_org`.
+A sharing link (`.../:l:/g/...`) is not a site address.
+
+## 2. Register the app in Entra (once)
+
+1. https://entra.microsoft.com > **Applications > App registrations > New registration**.
+   - Name: **NEKCA CRM**
+   - Supported account types: **Accounts in this organizational directory only**
+   - Redirect URI: platform **Public client/native (mobile & desktop)**, value `http://localhost`
+   - Register.
+2. On the app's Overview page, copy the **Application (client) ID** and the **Directory (tenant) ID**.
+3. **API permissions > Add a permission > Microsoft Graph > Delegated permissions**: add **Sites.Selected**
+   (User.Read is already there). Then **Grant admin consent for NEKCA**.
+4. Allow the app on the site that holds the List (Sites.Selected only works for sites it's been allowed on). In Windows
+   PowerShell, no admin rights needed:
+
+   ```powershell
+   Install-Module Microsoft.Graph.Sites -Scope CurrentUser
+   Connect-MgGraph -Scopes Sites.FullControl.All
+   # the site address without https://, with a colon before and after the path:
+   $site = Get-MgSite -SiteId "yourorg.sharepoint.com:/sites/FrontDesk:"
+   New-MgSitePermission -SiteId $site.Id -BodyParameter @{
+     roles = @("write")
+     grantedToIdentities = @(@{ application = @{ id = "<Application (client) ID>"; displayName = "NEKCA CRM" } })
+   }
+   ```
+
+   Do the same later for the real phone log's site if it's a different one.
+
+Simpler but broader: give **Sites.ReadWrite.All** (delegated) instead of Sites.Selected and skip step 4. The app still
+only reaches what the signed-in person can, but it isn't limited to one site. Pick the matching option in Settings.
+
+## 3. Point the CRM at the List
+
+1. In NEKCA CRM, choose an admin under "Using as", open **Settings > Call log source**.
+2. Tick **Use a Microsoft List**, fill in the site address, the List name, the client ID and the tenant ID, and the
+   permission you gave the app.
+3. **Test connection**: a Microsoft sign-in opens the first time. It should say it found the call log columns and how
+   many rows the List has.
+4. **Save**, then close and reopen NEKCA CRM. The header now says "Signed in as …", and the board shows the List.
+
+To go back, untick **Use a Microsoft List**, save and restart.
+
+## How the board maps to the List
+
+| Board | List |
+|---|---|
+| Attention needed | Call Status = Attention Needed, no Follow Up Note |
+| In progress | Call Status = Attention Needed with a Follow Up Note (or an "In Progress" choice, if the List gets one) |
+| Closed | Closed on First Contact / Closed on Follow Up |
+| First note on a call | Follow Up Note + Followed Up By |
+| Later notes | One line each in Additional Follow Up: `Dec 2 3:04 PM · Name: note` |
+| Details typed when logging | Added to Reason for Call after a dash (the List has no details column) |
+| Departments, service locations | The List's choices (edit them in the List) |
+| Caller | Name of Caller / Caller Phone Number / Town of Caller; shown as a saved contact when the number matches one |
+
+Columns are found by the names people see, so a copy of the List works without setup. Needed: Call Date and Time,
+Department, Name of Caller, Caller Phone Number, Reason for Call, Call Status. The rest are used when present.
+
+## Not yet
+
+- Alerts to the staff member the caller asked for (the Power Automate flow keeps running meanwhile).
+- Calls on a contact's timeline (List mode shows them on the board and in the call panel only).
+- Settings are per computer; a team-wide setting can come with the rollout.

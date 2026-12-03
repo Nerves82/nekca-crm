@@ -1,0 +1,286 @@
+using NekcaCrm.Core.Model;
+using NekcaCrm.Core.Rules;
+using NekcaCrm.Core.Storage;
+
+namespace NekcaCrm.Core.Lists;
+
+/// <summary>
+/// The call log on a Microsoft List (the trial): the List is the only copy of the calls, so the board, the logger and the
+/// call panel read and write List rows, and anything changed in Lists shows here on the next refresh. Everything else
+/// (contacts, follow-ups, contact groups, board settings) comes from <paramref name="inner"/>.
+/// Callers are the List's "Name of Caller" / "Caller Phone Number" / "Town of Caller"; a caller whose number matches a
+/// saved contact is shown as that contact.
+/// </summary>
+public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSettings settings, TimeProvider clock) : ICrmStore, ISignedInStore
+{
+    /// <summary>How old the copy of the List may be before the board fetches changes again.</summary>
+    public static readonly TimeSpan RefreshAfter = TimeSpan.FromSeconds(10);
+
+    private readonly SemaphoreSlim gate = new(1, 1);
+    private readonly Dictionary<int, ListItem> items = [];
+    private readonly Dictionary<int, DateTimeOffset> loggedHere = [];
+    private CallListMap? map;
+    private (string Name, string? Email) whoAmI;
+    private DateTimeOffset lastSync = DateTimeOffset.MinValue;
+
+    public string? Problem { get; private set; }
+    public string Source => $"Microsoft List: {settings.ListName}";
+    private DateTimeOffset Now => clock.GetLocalNow();
+
+    // ---------- connecting and refreshing ----------
+
+    private async Task<CallListMap> MapAsync()
+    {
+        if (map is not null) return map;
+        try
+        {
+            var columns = await list.GetColumnsAsync();
+            var users = await list.GetUsersAsync();
+            whoAmI = await list.GetMeAsync();
+            var m = new CallListMap(columns, users, await inner.GetGroupsAsync(), await inner.GetServiceLocationsAsync(), settings.IsAdmin);
+            if (m.Missing.Count > 0)
+                throw new ListException($"The List \"{settings.ListName}\" is missing these columns: {string.Join(", ", m.Missing)}.");
+            map = m;
+            Problem = null;
+            return m;
+        }
+        catch (ListException ex) { Problem = ex.Message; throw new CrmException(ex.Message); }
+    }
+
+    /// <summary>Fetches what changed in the List if our copy is older than <see cref="RefreshAfter"/>.</summary>
+    private async Task<CallListMap> SyncAsync(bool force = false)
+    {
+        var m = await MapAsync();
+        if (!force && Now - lastSync < RefreshAfter) return m;
+        try
+        {
+            var changes = await list.GetChangesAsync();
+            if (changes.Reset) items.Clear();
+            foreach (var i in changes.Changed) items[i.Id] = i;
+            foreach (var id in changes.Deleted) items.Remove(id);
+            lastSync = Now;
+            Problem = null;
+        }
+        catch (ListException ex)
+        {
+            Problem = ex.Message;
+            // keep showing what we had; say so only if we have nothing
+            if (items.Count == 0) throw new CrmException(ex.Message);
+        }
+        return m;
+    }
+
+    private async Task<T> Locked<T>(Func<Task<T>> work)
+    {
+        await gate.WaitAsync();
+        try { return await work(); }
+        catch (ListException ex) { throw new CrmException(ex.Message); }
+        finally { gate.Release(); }
+    }
+
+    public async Task<StaffMember?> GetSignedInAsync()
+    {
+        try
+        {
+            return await Locked(async () =>
+            {
+                var m = await MapAsync();
+                return m.StaffFor(whoAmI.Email) ?? new StaffMember
+                {
+                    Id = CallListMap.StableId("email", whoAmI.Email ?? whoAmI.Name), Name = whoAmI.Name, Email = whoAmI.Email,
+                    SeesAllCalls = true, IsAdmin = settings.IsAdmin(whoAmI.Email),
+                };
+            });
+        }
+        catch (CrmException) { return null; }
+    }
+
+    private async Task<IReadOnlyList<Contact>> SavedContactsAsync(StaffMember me) => await inner.SearchContactsAsync(me, null);
+
+    /// <summary>A List row as a call; the caller is the saved contact with that phone number when there is one.</summary>
+    private CallView View(CallListMap m, ListItem item, IReadOnlyList<Contact> saved)
+    {
+        var v = m.Read(item);
+        var match = v.Caller.Phone is { } p ? saved.FirstOrDefault(c => c.Phone == p) : null;
+        return match is null ? v with { CallerSaved = false } : new CallView(v.Call with { ContactId = match.Id }, match, true);
+    }
+
+    private async Task<IReadOnlyList<CallView>> ViewsAsync(StaffMember me, bool force = false)
+    {
+        var m = await SyncAsync(force);
+        var saved = await SavedContactsAsync(me);
+        return items.Values.Select(i => View(m, i, saved)).Where(v => CallRules.CanSee(me, v.Call)).ToList();
+    }
+
+    private async Task<(CallListMap Map, CallView View, int ItemId)> RequireAsync(StaffMember me, Guid callId)
+    {
+        var m = await SyncAsync();
+        var saved = await SavedContactsAsync(me);
+        foreach (var i in items.Values)
+            if (CallListMap.CallId(i.Id) == callId)
+            {
+                var v = View(m, i, saved);
+                if (!CallRules.CanSee(me, v.Call)) break;
+                return (m, v, i.Id);
+            }
+        throw new CrmException("That call isn't in the List any more, or you can't see it.");
+    }
+
+    private async Task<CallView> SaveAsync(StaffMember me, int itemId, IReadOnlyDictionary<string, object?> fields)
+    {
+        var updated = await list.UpdateItemAsync(itemId, fields);
+        items[updated.Id] = updated;
+        return View(map!, updated, await SavedContactsAsync(me));
+    }
+
+    // ---------- the call log ----------
+
+    public Task<IReadOnlyList<CallView>> GetBoardAsync(StaffMember me, CallFilter filter) => Locked(async () =>
+    {
+        IReadOnlyList<CallView> views = (await ViewsAsync(me)).Where(v => CallRules.Matches(v, filter, me, Now)).ToList();
+        return views;
+    });
+
+    public Task<CallView?> GetCallAsync(StaffMember me, Guid callId) => Locked(async () =>
+        (await ViewsAsync(me)).FirstOrDefault(v => v.Call.Id == callId));
+
+    public Task<IReadOnlyList<Call>> GetCallsForContactAsync(StaffMember me, Guid contactId) => Locked(async () =>
+    {
+        IReadOnlyList<Call> calls = (await ViewsAsync(me)).Where(v => v.Caller.Id == contactId)
+            .Select(v => v.Call).OrderByDescending(c => c.ReceivedAt).ToList();
+        return calls;
+    });
+
+    public Task<IReadOnlyList<Contact>> FindCallersAsync(StaffMember me, string phoneTyped) => Locked(async () =>
+    {
+        var digits = new string((phoneTyped ?? "").Where(char.IsAsciiDigit).ToArray());
+        if (digits.Length == 11 && digits[0] == '1') digits = digits[1..];
+        if (digits.Length < 3) return (IReadOnlyList<Contact>)[];
+        var saved = await inner.FindCallersAsync(me, phoneTyped ?? "");
+        var fromList = (await ViewsAsync(me)).OrderByDescending(v => v.Call.ReceivedAt).Select(v => v.Caller)
+            .Where(c => c.Phone is { } p && (digits.Length == 10 ? p == digits : p.Contains(digits, StringComparison.Ordinal)));
+        IReadOnlyList<Contact> found = saved.Concat(fromList).DistinctBy(c => c.Phone ?? c.Id.ToString())
+            .OrderBy(c => c.Phone!.StartsWith(digits, StringComparison.Ordinal) ? 0 : 1).ThenBy(c => c.DisplayName).Take(8).ToList();
+        return found;
+    });
+
+    public Task<CallView> LogCallAsync(StaffMember me, CallEntry entry) => Locked(async () =>
+    {
+        var m = await SyncAsync();
+        var problems = CallRules.Problems(entry, Now).ToList();
+        if (entry.DepartmentId != Guid.Empty && m.Departments.All(d => d.Id != entry.DepartmentId))
+            problems.Add("That department isn't one of the List's choices.");
+        if (entry.ServiceLocationId is { } loc && m.Locations.All(l => l.Id != loc)) problems.Add("That service location isn't one of the List's choices.");
+        if (entry.Status == CallStatus.InProgress && !(await inner.GetBoardSettingsAsync()).UseInProgress) problems.Add("The In progress lane is turned off.");
+        if (problems.Count > 0) throw new CrmException(string.Join(" ", problems));
+
+        Contact? caller = null;
+        if (entry.ContactId is { } id)
+        {
+            caller = await inner.GetContactAsync(me, id)
+                ?? (await ViewsAsync(me)).Select(v => v.Caller).FirstOrDefault(c => c.Id == id)
+                ?? throw new CrmException("That caller doesn't exist.");
+        }
+        var created = await list.CreateItemAsync(m.NewItem(entry, caller, me, Now, m.LookupForEmail(me.Email)));
+        items[created.Id] = created;
+        loggedHere[created.Id] = Now;
+        return View(m, created, await SavedContactsAsync(me));
+    });
+
+    public Task UndoLogCallAsync(StaffMember me, Guid callId) => Locked(async () =>
+    {
+        var (_, v, itemId) = await RequireAsync(me, callId);
+        if (!loggedHere.TryGetValue(itemId, out var at) || Now - at > TimeSpan.FromMinutes(2) || v.Call.Notes.Count > 0)
+            throw new CrmException("It's too late to undo this call; add a note to it instead.");
+        await list.DeleteItemAsync(itemId);
+        items.Remove(itemId);
+        loggedHere.Remove(itemId);
+        return true;
+    });
+
+    public Task<CallView> MoveCallAsync(StaffMember me, Guid callId, CallStatus status, string? note = null) => Locked(async () =>
+    {
+        var (m, v, itemId) = await RequireAsync(me, callId);
+        var hasNote = !string.IsNullOrWhiteSpace(note);
+        if (status == CallStatus.InProgress && !(await inner.GetBoardSettingsAsync()).UseInProgress)
+            throw new CrmException("The In progress lane is turned off.");
+        if (status == CallStatus.ClosedFollowUp && v.Call.Notes.Count == 0 && !hasNote)
+            throw new CrmException("Add a follow-up note saying what was done before closing the call.");
+        if (status == CallStatus.InProgress && !m.HasInProgressChoice && v.Call.Notes.Count == 0 && !hasNote)
+            throw new CrmException("Add a note saying what you're doing: the List shows a call is in progress by its follow-up note.");
+        var fields = m.StatusFields(status);
+        if (hasNote) foreach (var (k, val) in m.NoteFields(v.Call, me, m.LookupForEmail(me.Email), Now, note!)) fields[k] = val;
+        return await SaveAsync(me, itemId, fields);
+    });
+
+    public Task<CallView> AddCallNoteAsync(StaffMember me, Guid callId, string text) => Locked(async () =>
+    {
+        if (string.IsNullOrWhiteSpace(text)) throw new CrmException("Write the note first.");
+        var (m, v, itemId) = await RequireAsync(me, callId);
+        var fields = m.NoteFields(v.Call, me, m.LookupForEmail(me.Email), Now, text);
+        // a note on a waiting call means someone has picked it up (shown as In progress)
+        if (v.Call.Status == CallStatus.AttentionNeeded && m.HasInProgressChoice && (await inner.GetBoardSettingsAsync()).UseInProgress)
+            foreach (var (k, val) in m.StatusFields(CallStatus.InProgress)) fields[k] = val;
+        return await SaveAsync(me, itemId, fields);
+    });
+
+    public Task<CallView> UpdateCallAsync(StaffMember me, Guid callId, Guid? requestedStaffId, bool highImportance, bool fromVoicemail, Guid? serviceLocationId) =>
+        Locked(async () =>
+        {
+            var (m, _, itemId) = await RequireAsync(me, callId);
+            return await SaveAsync(me, itemId, m.DetailFields(requestedStaffId, highImportance, fromVoicemail, serviceLocationId));
+        });
+
+    // ---------- lists that come from the List's choices and people ----------
+
+    public async Task<IReadOnlyList<StaffMember>> GetStaffAsync()
+    {
+        try { return await Locked(async () => (await MapAsync()).Staff); }
+        catch (CrmException) { return await inner.GetStaffAsync(); }
+    }
+
+    public async Task<IReadOnlyList<StaffGroup>> GetGroupsAsync()
+    {
+        var known = await inner.GetGroupsAsync();
+        try
+        {
+            var fromList = await Locked(async () => (await MapAsync()).Departments);
+            // the app's own departments still label saved contacts
+            return fromList.Concat(known.Where(k => fromList.All(f => f.Id != k.Id)).Select(k => k with { Retired = true })).ToList();
+        }
+        catch (CrmException) { return known; }
+    }
+
+    public async Task<IReadOnlyList<ServiceLocation>> GetServiceLocationsAsync()
+    {
+        try { return await Locked(async () => (await MapAsync()).Locations); }
+        catch (CrmException) { return await inner.GetServiceLocationsAsync(); }
+    }
+
+    private const string ChangeInList = "The call log is on a Microsoft List, so departments and service locations are the List's choices: change them in the List.";
+    public Task<ServiceLocation> SaveServiceLocationAsync(StaffMember me, ServiceLocation location) => throw new CrmException(ChangeInList);
+    public Task<bool> RemoveServiceLocationAsync(StaffMember me, Guid locationId) => throw new CrmException(ChangeInList);
+    public Task<StaffGroup> SaveGroupAsync(StaffMember me, StaffGroup group) => throw new CrmException(ChangeInList);
+    public Task<bool> RemoveGroupAsync(StaffMember me, Guid groupId) => throw new CrmException(ChangeInList);
+
+    // ---------- everything else is the app's own data ----------
+
+    public Task<BoardSettings> GetBoardSettingsAsync() => inner.GetBoardSettingsAsync();
+    public Task<BoardSettings> SaveBoardSettingsAsync(StaffMember me, BoardSettings s) => inner.SaveBoardSettingsAsync(me, s);
+    public Task<IReadOnlyList<Contact>> SearchContactsAsync(StaffMember me, string? query, Guid? contactGroupId = null) => inner.SearchContactsAsync(me, query, contactGroupId);
+    public Task<Contact?> GetContactAsync(StaffMember me, Guid id) => inner.GetContactAsync(me, id);
+    public Task<Contact> SaveContactAsync(StaffMember me, Contact contact) => inner.SaveContactAsync(me, contact);
+    public Task<IReadOnlyList<Activity>> GetTimelineAsync(StaffMember me, Guid contactId) => inner.GetTimelineAsync(me, contactId);
+    public Task<Activity> LogActivityAsync(StaffMember me, Activity activity) => inner.LogActivityAsync(me, activity);
+    public Task<IReadOnlyList<FollowUp>> GetFollowUpsAsync(StaffMember me, Guid contactId) => inner.GetFollowUpsAsync(me, contactId);
+    public Task<IReadOnlyList<(FollowUp FollowUp, Contact Contact)>> GetMyFollowUpsAsync(StaffMember me) => inner.GetMyFollowUpsAsync(me);
+    public Task<FollowUp> AddFollowUpAsync(StaffMember me, FollowUp followUp) => inner.AddFollowUpAsync(me, followUp);
+    public Task<FollowUp> CompleteFollowUpAsync(StaffMember me, Guid followUpId) => inner.CompleteFollowUpAsync(me, followUpId);
+    public Task<IReadOnlyList<ContactGroupView>> GetContactGroupsAsync(StaffMember me) => inner.GetContactGroupsAsync(me);
+    public Task<ContactGroup> CreateContactGroupAsync(StaffMember me, string name) => inner.CreateContactGroupAsync(me, name);
+    public Task<ContactGroup> RenameContactGroupAsync(StaffMember me, Guid groupId, string name) => inner.RenameContactGroupAsync(me, groupId, name);
+    public Task DeleteContactGroupAsync(StaffMember me, Guid groupId) => inner.DeleteContactGroupAsync(me, groupId);
+    public Task<IReadOnlySet<Guid>> GetContactGroupIdsAsync(StaffMember me, Guid contactId) => inner.GetContactGroupIdsAsync(me, contactId);
+    public Task<int> AddToContactGroupAsync(StaffMember me, Guid groupId, IEnumerable<Guid> contactIds) => inner.AddToContactGroupAsync(me, groupId, contactIds);
+    public Task RemoveFromContactGroupAsync(StaffMember me, Guid groupId, Guid contactId) => inner.RemoveFromContactGroupAsync(me, groupId, contactId);
+}

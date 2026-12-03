@@ -47,6 +47,15 @@ else
             @if (boardError is not null) { <p class="problem">@boardError</p> }
         </section>
 
+        @if (Session.CallSource is not null)
+        {
+            <section class="card form">
+                <h2>Departments and service locations</h2>
+                <p class="note">They come from the List's Department and Service Location choices: change them in the List.</p>
+            </section>
+        }
+        else
+        {
         <ListEditor Title="Departments" AddPlaceholder="New department name"
                     Note="Offered on &quot;Log a call&quot; and used to decide who sees which calls and contacts. A department still on calls, contacts or staff can't be deleted, so removing it hides it from new calls instead."
                     Items="@Session.Groups.OrderBy(g => g.Retired).ThenBy(g => g.Name).Select(g => new ListEditor.Item(g.Id, g.Name, g.Retired))"
@@ -56,6 +65,8 @@ else
                     Note="Offered on &quot;Log a call&quot;. A location still on calls stays on them when it's removed."
                     Items="@Session.Locations.Select(l => new ListEditor.Item(l.Id, l.Name, l.Retired))"
                     Save="SaveLocation" Remove="RemoveLocation" />
+        }
+        <CallListSettingsCard />
     </div>
 }
 

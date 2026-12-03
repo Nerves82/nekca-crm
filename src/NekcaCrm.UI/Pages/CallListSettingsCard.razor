@@ -1,0 +1,105 @@
+@* Settings > Call log source: point the call log at a Microsoft List (the trial), test it, switch over on restart. *@
+@using NekcaCrm.Core.Lists
+@inject CrmSession Session
+@inject IServiceProvider Services
+
+@if (store is not null)
+{
+    <section class="card form">
+        <h2>Call log source</h2>
+        <p class="note">
+            Now: @(Session.CallSource ?? "the app's own data (preview)").
+            To use a Microsoft List, fill this in, test it, save, then restart NEKCA CRM. Each person signs in with their own
+            Microsoft account and sees only what the List lets them see. Saved on this computer only.
+        </p>
+        <label class="check"><input type="checkbox" @bind="form.UseList" /> Use a Microsoft List for the call log</label>
+        <label>SharePoint site address <input @bind="form.SiteUrl" placeholder="https://yourorg.sharepoint.com/sites/FrontDesk" /></label>
+        <label>List name <input @bind="form.ListName" placeholder="Phone Log TEST" /></label>
+        <label>App registration: Application (client) ID <input @bind="form.ClientId" placeholder="00000000-0000-0000-0000-000000000000" /></label>
+        <label>Directory (tenant) ID <input @bind="form.TenantId" placeholder="organizations" /></label>
+        <label>SharePoint permission the app was given
+            <select @bind="form.SitesPermission">
+                @foreach (var p in CallListSettings.Permissions) { <option value="@p">@p</option> }
+            </select>
+        </label>
+        <label>Who may change Settings (emails, comma separated; empty: everyone)
+            <input @bind="form.Admins" placeholder="you@yourorg.org" />
+        </label>
+        <div class="row">
+            <button @onclick="Test" disabled="@testing">@(testing ? "Testing… (a Microsoft sign-in may open)" : "Test connection")</button>
+            <button class="primary" @onclick="Save">Save</button>
+        </div>
+        @foreach (var p in problems) { <p class="problem">@p</p> }
+        @if (saved) { <p class="note">Saved. Restart NEKCA CRM to @(form.UseList ? "switch to the List" : "go back to the app's own data").</p> }
+        @if (check is { } c)
+        {
+            @if (c.Problem is not null) { <p class="problem">@c.Problem</p> }
+            else
+            {
+                <ul class="check-list">
+                    <li>Signed in as @c.SignedInAs</li>
+                    <li class="@(c.Missing.Count > 0 ? "bad" : "")">
+                        Found @c.Found.Count of @CallListMap.DisplayNames.Count call log columns@(c.Missing.Count > 0 ? $"; missing (needed): {string.Join(", ", c.Missing)}" : "")
+                    </li>
+                    @if (c.Optional.Count > 0) { <li class="bad">Not found (optional): @string.Join(", ", c.Optional)</li> }
+                    <li>@c.Rows row@(c.Rows == 1 ? "" : "s") in the List</li>
+                </ul>
+                @if (c.Ok) { <p class="note">This List works. Save, then restart NEKCA CRM.</p> }
+            }
+        }
+    </section>
+}
+
+@code {
+    private sealed class Form
+    {
+        public bool UseList;
+        public string SiteUrl = "", ListName = "", ClientId = "", TenantId = "", SitesPermission = "", Admins = "";
+
+        public CallListSettings ToSettings() => new()
+        {
+            UseList = UseList, SiteUrl = SiteUrl.Trim(), ListName = ListName.Trim(), ClientId = ClientId.Trim(),
+            TenantId = string.IsNullOrWhiteSpace(TenantId) ? "organizations" : TenantId.Trim(), SitesPermission = SitesPermission,
+            AdminEmails = Admins.Split(',', ';', ' ').Select(a => a.Trim()).Where(a => a.Contains('@')).ToList(),
+        };
+    }
+
+    private ICallListSettingsStore? store;
+    private Form form = new();
+    private List<string> problems = [];
+    private CallListCheck? check;
+    private bool testing, saved;
+
+    protected override void OnInitialized()
+    {
+        store = Services.GetService(typeof(ICallListSettingsStore)) as ICallListSettingsStore;
+        if (store is null) return;
+        var s = store.Load();
+        form = new Form
+        {
+            UseList = s.UseList, SiteUrl = s.SiteUrl, ListName = s.ListName, ClientId = s.ClientId, TenantId = s.TenantId,
+            SitesPermission = s.SitesPermission, Admins = string.Join(", ", s.AdminEmails),
+        };
+    }
+
+    private async Task Test()
+    {
+        var s = form.ToSettings() with { UseList = true };
+        problems = s.Problems().ToList();
+        check = null;
+        saved = false;
+        if (problems.Count > 0) return;
+        testing = true;
+        try { check = await CallListCheck.RunAsync(store!.Connect(s)); }
+        finally { testing = false; }
+    }
+
+    private void Save()
+    {
+        var s = form.ToSettings();
+        problems = s.Problems().ToList();
+        if (problems.Count > 0) return;
+        store!.Save(s);
+        saved = true;
+    }
+}

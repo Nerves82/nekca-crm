@@ -18,6 +18,14 @@
            @oninput="SetSearch" aria-label="Search calls" />
 </div>
 
+@if (loadProblem is not null)
+{
+    <div class="banner problem-banner" role="alert">@loadProblem <button class="link" @onclick="Reload">Try again</button></div>
+}
+else if (Session.CallSource is { } source)
+{
+    <p class="source note">Calls are in the @source. Changes made there show here within 20 seconds.</p>
+}
 @if (message is not null)
 {
     <div class="toast">
@@ -86,6 +94,8 @@
     private IReadOnlyList<CallView> calls = [];
     private int forMeCount;
     private ElementReference boardEl;
+    private Timer? refresher;
+    private string? loadProblem;
     private IJSObjectReference? module;
     private DotNetObjectReference<CallBoardPage>? self;
 
@@ -103,6 +113,7 @@
     {
         Session.Changed += OnSessionChanged;
         await Reload();
+        StartRefreshing();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -122,6 +133,7 @@
     public async ValueTask DisposeAsync()
     {
         Session.Changed -= OnSessionChanged;
+        if (refresher is not null) await refresher.DisposeAsync();
         try { if (module is not null) { await module.InvokeVoidAsync("dispose", boardEl); await module.DisposeAsync(); } }
         catch (JSDisconnectedException) { }
         self?.Dispose();
@@ -129,10 +141,23 @@
 
     private async Task Reload()
     {
-        calls = await Session.Store.GetBoardAsync(Session.Me, Session.CallFilter with { ClosedDays = Session.Board.ClosedDays });
-        forMeCount = (await Session.Store.GetBoardAsync(Session.Me, new CallFilter { ForMe = true, ClosedDays = 0 }))
-            .Count(v => !v.Call.IsClosed);
+        try
+        {
+            calls = await Session.Store.GetBoardAsync(Session.Me, Session.CallFilter with { ClosedDays = Session.Board.ClosedDays });
+            forMeCount = (await Session.Store.GetBoardAsync(Session.Me, new CallFilter { ForMe = true, ClosedDays = 0 }))
+                .Count(v => !v.Call.IsClosed);
+            loadProblem = Session.CallProblem;
+        }
+        catch (CrmException ex) { loadProblem = ex.Message; }
     }
+
+    /// <summary>Others log and move calls too (and, on a List, change rows in Lists): refresh every 20 seconds.</summary>
+    private void StartRefreshing() => refresher = new Timer(_ => InvokeAsync(async () =>
+    {
+        if (closing is not null || loggerOpen) return;
+        await Reload();
+        StateHasChanged();
+    }), null, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(20));
 
     private async Task Change(CallFilter f) { Session.CallFilter = f; await Reload(); }
     private Task ToggleForMe() => Change(Session.CallFilter with { ForMe = !Session.CallFilter.ForMe });
