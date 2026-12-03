@@ -97,6 +97,17 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock)
         Notify();
     }
 
+    /// <summary>
+    /// On a List whose statuses couldn't be read at start (e.g. the sign-in wasn't finished yet): try again, so the board
+    /// switches to the List's lanes as soon as it can reach the List.
+    /// </summary>
+    public async Task<bool> RetryStatusChoicesAsync()
+    {
+        if (ListLanes || Store is not IListStatuses) return false;
+        StatusChoices = await LoadStatusChoicesAsync();
+        return ListLanes;
+    }
+
     private async Task<IReadOnlyList<string>> LoadStatusChoicesAsync()
     {
         if (Store is not IListStatuses list) return [];
