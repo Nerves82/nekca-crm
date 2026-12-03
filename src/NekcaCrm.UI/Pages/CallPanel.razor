@@ -4,7 +4,7 @@
     @if (view is null)
     {
         <header><h2>Call</h2><button class="link" @onclick="Close">Close</button></header>
-        <p class="note">This call isn't available.</p>
+        <p class="note">@(loading ? "Loading…" : error ?? "This call isn't available (it may have been deleted in the List).")</p>
     }
     else
     {
@@ -121,21 +121,37 @@
     private IReadOnlyList<Call> earlier = [];
     private string note = "";
     private string? error;
-    private bool editing, important, voicemail;
+    private bool editing = true, important, voicemail;
     private Guid locationId;
     private IReadOnlyList<Guid> requested = [];
 
-    protected override async Task OnInitializedAsync() => await Load();
+    /// <summary>The call as the board already has it, so the panel shows at once instead of waiting.</summary>
+    [Parameter] public CallView? Initial { get; set; }
+    private bool loading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Initial is { } first) Show(first);
+        try { await Load(); }
+        catch (CrmException ex) { error = ex.Message; }
+        finally { loading = false; }
+    }
 
     private async Task Load()
     {
-        view = await Session.Store.GetCallAsync(Session.Me, CallId);
-        if (view is null) return;
+        var fresh = await Session.Store.GetCallAsync(Session.Me, CallId);
+        if (fresh is null) { view = null; return; }
+        Show(fresh);
+        earlier = (await Session.Store.GetCallsForContactAsync(Session.Me, fresh.Call.ContactId)).Where(x => x.Id != CallId).ToList();
+    }
+
+    private void Show(CallView v)
+    {
+        view = v;
         var c = view.Call;
         (important, voicemail) = (c.HighImportance, c.FromVoicemail);
         requested = c.RequestedStaffIds;
         locationId = c.ServiceLocationId ?? Guid.Empty;
-        earlier = (await Session.Store.GetCallsForContactAsync(Session.Me, c.ContactId)).Where(x => x.Id != c.Id).ToList();
     }
 
     private async Task Run(Func<Task> action)
@@ -170,6 +186,5 @@
     {
         await Session.Store.UpdateCallAsync(Session.Me, CallId, requested, important, voicemail,
             locationId == Guid.Empty ? null : locationId);
-        editing = false;
     });
 }

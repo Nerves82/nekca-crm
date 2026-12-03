@@ -23,6 +23,12 @@ public interface ISignedInStore
     string? Problem { get; }
     /// <summary>Where the calls come from, e.g. "Microsoft List: Phone Log TEST".</summary>
     string Source { get; }
+    /// <summary>When the calls were last read from their source; null if never.</summary>
+    DateTimeOffset? LastSynced { get; }
+    /// <summary>True while the calls are being read from their source.</summary>
+    bool Syncing { get; }
+    /// <summary>Reads the calls (and the source's choices and people) again now.</summary>
+    Task RefreshAsync();
 }
 
 /// <summary>Refused: the staff member may not see or change this, or the data has problems.</summary>

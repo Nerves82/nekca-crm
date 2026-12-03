@@ -1,0 +1,58 @@
+@* Nav bar: where the calls come from, when they were last read, and a button to read them again now. *@
+@implements IDisposable
+@inject CrmSession Session
+
+<span class="sync-status @(State)" title="@(Session.CallProblem ?? Session.CallSource ?? "")">
+    @if (Session.Store is ISignedInStore list)
+    {
+        <span class="dot" aria-hidden="true"></span>
+        <span class="text">@Text(list)</span>
+    }
+    <button class="refresh" @onclick="Refresh" disabled="@refreshing" title="Read the calls again now">
+        <span aria-hidden="true" class="@(refreshing ? "spin" : "")">⟳</span> Refresh
+    </button>
+</span>
+
+@code {
+    private bool refreshing;
+    private Timer? ticker;
+
+    protected override void OnInitialized() =>
+        // keep "synced 20s ago" honest
+        ticker = new Timer(_ => InvokeAsync(StateHasChanged), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+
+    public void Dispose() => ticker?.Dispose();
+
+    private string State => Session.Store is not ISignedInStore s ? "" : refreshing || s.Syncing ? "busy" : s.Problem is not null ? "bad" : "good";
+
+    private string Text(ISignedInStore s)
+    {
+        if (refreshing || s.Syncing) return "Syncing…";
+        var when = s.LastSynced is { } t ? Ago(t) : null;
+        if (s.Problem is not null) return when is null ? "Can't reach the List" : $"Can't reach the List · last synced {when}";
+        return when is null ? "Not synced yet" : $"Synced {when}";
+    }
+
+    private string Ago(DateTimeOffset t)
+    {
+        var age = Session.Now - t;
+        return age < TimeSpan.FromSeconds(10) ? "just now"
+            : age < TimeSpan.FromMinutes(1) ? $"{(int)age.TotalSeconds}s ago"
+            : age < TimeSpan.FromHours(1) ? $"{(int)age.TotalMinutes} min ago"
+            : t.ToLocalTime().ToString("h:mm tt");
+    }
+
+    private async Task Refresh()
+    {
+        refreshing = true;
+        StateHasChanged();
+        try
+        {
+            if (Session.Store is ISignedInStore s) await s.RefreshAsync();
+            await Session.RefreshListChoicesAsync();
+        }
+        catch (CrmException) { /* shown by the status and the board's banner */ }
+        finally { refreshing = false; }
+        Session.Notify(); // the board and lists read again
+    }
+}
