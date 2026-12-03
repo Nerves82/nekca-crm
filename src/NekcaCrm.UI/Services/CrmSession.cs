@@ -65,7 +65,7 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Cor
         if (Store is ISignedInStore signedIn && await signedIn.GetSignedInAsync() is { } person)
         {
             // the Microsoft List trial: you are who you signed in as
-            Me = person;
+            Me = person with { GroupIds = SavedMyDepartments() };
             SignedIn = true;
             CallFilter = new() { MyDepartments = false };
         }
@@ -143,6 +143,40 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Cor
     public IReadOnlyList<Guid> RecentStaff => Recent.Ids(LoadPrefs()?.RecentStaff ?? [], Staff.Select(s => s.Id));
 
     /// <summary>Remembers what was picked on "Log a call", for the top of the pickers next time.</summary>
+    /// <summary>The departments this computer's person said they work in (only those that still exist).</summary>
+    private HashSet<Guid> SavedMyDepartments() =>
+        (LoadPrefs()?.MyDepartments ?? []).Select(x => Guid.TryParse(x, out var g) ? g : Guid.Empty)
+            .Where(g => Groups.Any(x => x.Id == g)).ToHashSet();
+
+    /// <summary>
+    /// On a List, "My departments" means the departments the person picked (saved on this computer); in the preview's
+    /// "Using as" mode it's the made-up staff member's.
+    /// </summary>
+    public bool CanChooseMyDepartments => SignedIn && prefs is not null;
+
+    public void SetMyDepartments(IEnumerable<Guid> ids)
+    {
+        var set = ids.ToHashSet();
+        Me = Me with { GroupIds = set };
+        if (prefs is not null)
+        {
+            try
+            {
+                prefs.Save(prefs.Load() with { MyDepartments = set.Select(g => g.ToString()).ToList() });
+                cachedPrefs = null;
+            }
+            catch (IOException) { /* kept for this session anyway */ }
+        }
+        Notify();
+    }
+
+    /// <summary>Each department gets its own pill color (by its place in the department list), the same everywhere.</summary>
+    public string DeptColor(Guid id)
+    {
+        var i = Groups.ToList().FindIndex(g => g.Id == id);
+        return i < 0 ? "dept-none" : $"dept-c{i % 16}";
+    }
+
     public void RememberPicks(Guid departmentId, IEnumerable<Guid> staffIds)
     {
         if (prefs is null) return;
