@@ -78,6 +78,8 @@ public sealed record CallListSettings
             return "Microsoft doesn't recognise the app ID or its redirect address. Check the Application (client) ID, and that IT added http://localhost as a mobile and desktop redirect.";
         if (Has("AADSTS50020", "AADSTS90072", "AADSTS50034"))
             return "That account isn't in the NEKCA directory. Sign in with your NEKCA work account.";
+        if (Has("timed out"))
+            return "The Microsoft sign-in timed out. Press Test connection again and finish the sign-in in the browser within 3 minutes.";
         if (Has("canceled", "cancelled", "AADSTS50058", "AADSTS65004"))
             return "The Microsoft sign-in was closed before it finished. Press Test connection again and finish the sign-in.";
         return "Microsoft sign-in didn't finish, so the List can't be reached. Try again, or check the app ID in Settings.";
