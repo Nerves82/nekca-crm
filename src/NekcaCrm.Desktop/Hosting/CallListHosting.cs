@@ -41,14 +41,14 @@ public sealed class CallListHosting : ICallListSettingsStore
         return new GraphListClient(Http, settings, async ct => (await credential.GetTokenAsync(new TokenRequestContext(scopes), ct)).Token);
     }
 
-    private InteractiveBrowserCredential? credential;
+    private SignInGate? credential;
     private string? credentialFor;
 
     /// <summary>
     /// A browser sign-in the first time on this computer; after that it's silent until Microsoft asks again. Only the
     /// account (no secrets) is remembered in a file; the tokens go in the Windows credential cache.
     /// </summary>
-    private InteractiveBrowserCredential SignIn(CallListSettings s)
+    private SignInGate SignIn(CallListSettings s)
     {
         var key = $"{s.SignInClientId}|{s.TenantId}";
         if (credential is not null && credentialFor == key) return credential;
@@ -72,22 +72,65 @@ public sealed class CallListHosting : ICallListSettingsStore
             TokenCachePersistenceOptions = new TokenCachePersistenceOptions { Name = "NekcaCrm" },
             AuthenticationRecord = record,
         });
-        if (record is null)
+        credentialFor = key;
+        return credential = new SignInGate(browser, record is not null, accountFile);
+    }
+
+    /// <summary>
+    /// One token request at a time. Without this, the board, the staff list and "who am I" all asked at once, each
+    /// opened its own browser sign-in, and the ones nobody finished waited forever. The first request on this computer
+    /// does the browser sign-in, remembers the account, and brings NEKCA CRM back to the front; a sign-in nobody
+    /// finishes gives up after a few minutes instead of hanging.
+    /// </summary>
+    private sealed class SignInGate(InteractiveBrowserCredential browser, bool remembered, string accountFile)
+    {
+        private static readonly TimeSpan SignInTimeout = TimeSpan.FromMinutes(3);
+        private readonly SemaphoreSlim gate = new(1, 1);
+        private bool signedIn = remembered;
+
+        public async Task<AccessToken> GetTokenAsync(TokenRequestContext context, CancellationToken ct)
         {
-            // remember which account this was, so later starts don't open the browser
-            _ = Task.Run(async () =>
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
             {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(SignInTimeout);
                 try
                 {
-                    var r = await browser.AuthenticateAsync(new TokenRequestContext(s.Scopes.ToArray()));
-                    Directory.CreateDirectory(StartupLog.AppDataFolder);
-                    await using var stream = File.Create(accountFile);
-                    await r.SerializeAsync(stream);
+                    if (!signedIn)
+                    {
+                        var r = await browser.AuthenticateAsync(context, timeout.Token).ConfigureAwait(false);
+                        signedIn = true;
+                        Remember(r);
+                        BringAppToFront();
+                    }
+                    return await browser.GetTokenAsync(context, timeout.Token).ConfigureAwait(false);
                 }
-                catch (Exception ex) { StartupLog.Write("Microsoft sign-in didn't finish", ex); }
-            });
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    throw new TimeoutException("The Microsoft sign-in timed out.");
+                }
+            }
+            finally { gate.Release(); }
         }
-        credentialFor = key;
-        return credential = browser;
+
+        private void Remember(AuthenticationRecord r)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(accountFile)!);
+                using var stream = File.Create(accountFile);
+                r.Serialize(stream);
+            }
+            catch (Exception ex) { StartupLog.Write("Couldn't remember the Microsoft account", ex); }
+        }
+
+        private static void BringAppToFront() =>
+            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                if (System.Windows.Application.Current.MainWindow is not { } w) return;
+                if (w.WindowState == System.Windows.WindowState.Minimized) w.WindowState = System.Windows.WindowState.Normal;
+                w.Activate();
+            });
     }
 }

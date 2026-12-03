@@ -215,6 +215,7 @@ public class CallListTests
     [InlineData("AADSTS53003: Access has been blocked by Conditional Access policies.", "sign-in rules")]
     [InlineData("AADSTS700016: Application with identifier 'x' was not found", "app ID")]
     [InlineData("The operation was canceled.", "closed before")]
+    [InlineData("The Microsoft sign-in timed out.", "timed out")]
     [InlineData("Something else went wrong", "didn't finish")]
     public void Sign_in_failures_are_explained(string message, string expected)
     {

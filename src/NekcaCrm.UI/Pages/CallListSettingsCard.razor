@@ -102,7 +102,8 @@
         saved = false;
         if (problems.Count > 0) return;
         testing = true;
-        try { check = await CallListCheck.RunAsync(store!.Connect(s)); }
+        // off the window's thread, so the app stays usable while the browser sign-in is open
+        try { check = await Task.Run(() => CallListCheck.RunAsync(store!.Connect(s))); }
         finally { testing = false; }
     }
 
