@@ -28,6 +28,8 @@ public sealed class FakeListClient : IListClient
     public int ChangeRequests { get; private set; }
     /// <summary>Set to a field name to make any write containing it fail like SharePoint's "500 generalException".</summary>
     public string? RefuseField { get; set; }
+    /// <summary>How long each write takes, like Microsoft 365 does (the preview uses ~1.5 s; tests use none).</summary>
+    public TimeSpan WriteDelay { get; set; }
 
     private void CheckWrite(IReadOnlyDictionary<string, object?> fields)
     {
@@ -124,7 +126,13 @@ public sealed class FakeListClient : IListClient
         }
     }
 
-    public Task<ListItem> CreateItemAsync(IReadOnlyDictionary<string, object?> fields, CancellationToken ct = default)
+    public async Task<ListItem> CreateItemAsync(IReadOnlyDictionary<string, object?> fields, CancellationToken ct = default)
+    {
+        if (WriteDelay > TimeSpan.Zero) await Task.Delay(WriteDelay, ct);
+        return await Create(fields);
+    }
+
+    private Task<ListItem> Create(IReadOnlyDictionary<string, object?> fields)
     {
         Check();
         CheckWrite(fields);
@@ -139,7 +147,13 @@ public sealed class FakeListClient : IListClient
         }
     }
 
-    public Task<ListItem> UpdateItemAsync(int id, IReadOnlyDictionary<string, object?> fields, CancellationToken ct = default)
+    public async Task<ListItem> UpdateItemAsync(int id, IReadOnlyDictionary<string, object?> fields, CancellationToken ct = default)
+    {
+        if (WriteDelay > TimeSpan.Zero) await Task.Delay(WriteDelay, ct);
+        return await Update(id, fields);
+    }
+
+    private Task<ListItem> Update(int id, IReadOnlyDictionary<string, object?> fields)
     {
         Check();
         CheckWrite(fields);
