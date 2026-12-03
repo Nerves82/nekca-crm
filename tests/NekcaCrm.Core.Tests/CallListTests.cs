@@ -18,7 +18,8 @@ public class CallListTests
     {
         var data = FakeCrmData.Generate(Now);
         var clock = new FixedClock(Now);
-        var list = new FakeListClient(clock, data, inProgressChoice);
+        // most tests read the whole List at once; the quick-first-look tests turn CanFilterRecent back on
+        var list = new FakeListClient(clock, data, inProgressChoice) { CanFilterRecent = false };
         change?.Invoke(list);
         var inner = new InMemoryCrmStore(clock, data with { Calls = [] });
         var store = new ListCallStore(inner, list, new CallListSettings { UseList = true, ListName = "Phone Log TEST" }, clock);
@@ -44,7 +45,7 @@ public class CallListTests
     public async Task The_first_look_reads_only_the_last_month_and_the_rest_follows()
     {
         var hold = new TaskCompletionSource();
-        var s = await Make(change: l => { l.WithOldRows(Now); l.HoldFullRead = hold; });
+        var s = await Make(change: l => { l.WithOldRows(Now); l.HoldFullRead = hold; l.CanFilterRecent = true; });
         var first = await s.Store.GetBoardAsync(s.Me, new CallFilter { ClosedDays = 36500 });
         Assert.Equal(1, s.List.RecentRequests);
         Assert.NotEmpty(first);

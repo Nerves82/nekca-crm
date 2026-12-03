@@ -57,7 +57,7 @@ public class AppointmentTests
     {
         var data = FakeCrmData.Generate(Now);
         var clock = new FixedClock(Now);
-        var list = new FakeListClient(clock, data);
+        var list = new FakeListClient(clock, data) { CanFilterRecent = false };
         var store = new ListCallStore(new InMemoryCrmStore(clock, data with { Calls = [] }), list, new CallListSettings { UseList = true, ListName = "Phone Log TEST" }, clock);
         var me = (await store.GetSignedInAsync())!;
         var call = (await store.GetBoardAsync(me, new CallFilter { ClosedDays = 30 })).First(v => !v.Call.IsClosed).Call;

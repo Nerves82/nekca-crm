@@ -133,7 +133,7 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
         {
             var fresh = all.Changed.ToDictionary(i => i.Id);
             foreach (var (id, mine) in items)
-                if (!fresh.TryGetValue(id, out var theirs) || mine.Modified > theirs.Modified) fresh[id] = mine;
+                if (!fresh.TryGetValue(id, out var theirs) || mine.Modified >= theirs.Modified) fresh[id] = mine;
             items.Clear();
             foreach (var (id, i) in fresh) items[id] = i;
             lastSync = Now;
