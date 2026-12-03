@@ -196,7 +196,7 @@ else if (Session.CallSource is { } source)
         try
         {
             await Session.RefreshListChoicesAsync();
-            calls = await Session.Store.GetBoardAsync(Session.Me, Session.CallFilter with { ClosedDays = Session.Board.ClosedDays });
+            calls = WithPending(await Session.Store.GetBoardAsync(Session.Me, Session.CallFilter with { ClosedDays = Session.Board.ClosedDays }));
             forMeCount = (await Session.Store.GetBoardAsync(Session.Me, new CallFilter { ForMe = true, ClosedDays = 0 }))
                 .Count(v => !v.Call.IsClosed);
             loadProblem = Session.CallProblem;
@@ -273,8 +273,30 @@ else if (Session.CallSource is { } source)
             closeError = null;
             return;
         }
-        await ((IListStatuses)Session.Store).SetStatusAsync(Session.Me, v.Call.Id, lane.Key);
+        await MoveNow(v, c => c with { StatusLabel = lane.Key, Status = CallListMap.StatusFor(lane.Key) },
+            () => ((IListStatuses)Session.Store).SetStatusAsync(Session.Me, v.Call.Id, lane.Key));
+    }
+
+    /// <summary>Moves that are being saved: the board shows them moved straight away, and a refresh can't undo them.</summary>
+    private readonly Dictionary<Guid, Call> pending = [];
+
+    private IReadOnlyList<CallView> WithPending(IReadOnlyList<CallView> views) => pending.Count == 0 ? views
+        : views.Select(v => pending.TryGetValue(v.Call.Id, out var c) ? v with { Call = c } : v).ToList();
+
+    /// <summary>
+    /// Shows the move at once, then saves it (on a List that takes a second or two). If saving fails, the card goes back
+    /// and the board says why.
+    /// </summary>
+    private async Task MoveNow(CallView v, Func<Call, Call> change, Func<Task> save)
+    {
+        pending[v.Call.Id] = change(v.Call);
+        calls = WithPending(calls);
+        StateHasChanged();
+        try { await save(); }
+        catch (CrmException ex) { message = $"Call #{v.Call.Number} couldn't be moved: {ex.Message}"; undoId = null; }
+        finally { pending.Remove(v.Call.Id); }
         await Reload();
+        StateHasChanged();
     }
 
     private async Task Drop(CallView v, CallLane lane)
@@ -287,17 +309,25 @@ else if (Session.CallSource is { } source)
             closeError = null;
             return;
         }
-        await Session.Store.MoveCallAsync(Session.Me, v.Call.Id, CallRules.StatusFor(lane));
-        await Reload();
+        var status = CallRules.StatusFor(lane);
+        await MoveNow(v, c => c with { Status = status }, () => Session.Store.MoveCallAsync(Session.Me, v.Call.Id, status));
     }
 
     private async Task ConfirmClose()
     {
         if (closing is null) return;
+        if (closingStatus is { } status)
+        {
+            // on a List the note is optional, so nothing can be wrong with the form: close the dialog and move at once
+            var (v, note) = (closing, closeNote);
+            closing = null;
+            await MoveNow(v, c => c with { StatusLabel = status, Status = CallListMap.StatusFor(status) },
+                () => ((IListStatuses)Session.Store).SetStatusAsync(Session.Me, v.Call.Id, status, note));
+            return;
+        }
         try
         {
-            if (closingStatus is { } status) await ((IListStatuses)Session.Store).SetStatusAsync(Session.Me, closing.Call.Id, status, closeNote);
-            else await Session.Store.MoveCallAsync(Session.Me, closing.Call.Id, CallStatus.ClosedFollowUp, closeNote);
+            await Session.Store.MoveCallAsync(Session.Me, closing.Call.Id, CallStatus.ClosedFollowUp, closeNote);
             closing = null;
             await Reload();
         }
