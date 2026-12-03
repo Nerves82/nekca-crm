@@ -15,7 +15,7 @@
         <div class="person-popover" role="dialog" aria-label="Add a person">
             @* form="…" names no form, so Enter here picks a person instead of saving the call around it *@
             <input @ref="searchBox" form="people-picker-no-form" placeholder="Type a name…" aria-label="Search people" autocomplete="off"
-                   @bind="search" @bind:event="oninput" @onkeydown="OnKey" />
+                   @bind="search" @bind:event="oninput" @onkeydown="OnKey" @onkeydown:stopPropagation="true" />
             @{ var groups = Groups().ToList(); }
             @if (groups.Sum(g => g.People.Count) == 0) { <p class="note">Nobody matches "@search".</p> }
             <div class="person-list">

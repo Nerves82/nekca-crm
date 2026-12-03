@@ -38,6 +38,12 @@ public partial class MainWindow : Window
         Resources.Add("services", services.BuildServiceProvider());
         InitializeComponent();
         Title = $"NEKCA CRM — v{host.AppVersion.Split(' ', '+')[0]}";
+        // "Call" buttons are msteams: links: let Windows open them (Teams), never the app's own view
+        Blazor.UrlLoading += (_, e) =>
+        {
+            if (e.Url.Scheme is "msteams" or "tel" or "sip" or "mailto")
+                e.UrlLoadingStrategy = Microsoft.AspNetCore.Components.WebView.UrlLoadingStrategy.OpenExternally;
+        };
         Blazor.BlazorWebViewInitialized += (_, e) =>
         {
             // The built-in browser must not remember what's typed (client names, SSNs) or offer it on another record.

@@ -35,6 +35,9 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Cor
     public int HistoryDays { get; set; } = CallRules.HistoryDays;
     public DateTimeOffset HistorySince => Now.AddDays(-HistoryDays);
 
+    /// <summary>Call details open as the large floating view instead of the side panel (while the window is open).</summary>
+    public bool CallPanelExpanded { get; set; }
+
     /// <summary>The department and location last used on "Log a call", offered first next time.</summary>
     public Guid? LastDepartmentId { get; set; }
     public Guid? LastLocationId { get; set; }

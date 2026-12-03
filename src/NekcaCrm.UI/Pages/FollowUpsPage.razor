@@ -22,7 +22,7 @@ else
                     <tr>
                         <td>@f.Due.ToString("ddd MMM d")</td>
                         <td><button class="link" @onclick="() => Session.Show(Screen.Contact, c.Id)">@c.DisplayName</button>
-                            <span class="sub">@Phone.Format(c.Phone)</span></td>
+                            <span class="sub"><PhoneLink Number="@c.Phone" /></span></td>
                         <td>@f.Note</td>
                         <td><button class="link" @onclick="() => Complete(f)">Mark done</button></td>
                     </tr>
