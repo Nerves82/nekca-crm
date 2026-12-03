@@ -144,6 +144,27 @@ public class CallListTests
     }
 
     [Fact]
+    public async Task Opening_a_call_uses_the_copy_and_Refresh_reads_the_List_now()
+    {
+        var s = await Make();
+        var board = await s.Store.GetBoardAsync(s.Me, All);
+        Assert.Equal(Now, s.Store.LastSynced);
+        Assert.False(s.Store.Syncing);
+
+        // opening a call doesn't wait for Microsoft 365, even when its copy is old or the List is slow
+        s.Clock.Now = Now + ListCallStore.RefreshAfter + TimeSpan.FromSeconds(5);
+        s.List.FailWith = "offline";
+        Assert.NotNull(await s.Store.GetCallAsync(s.Me, board[0].Call.Id));
+        Assert.Equal(Now, s.Store.LastSynced);
+        s.List.FailWith = null;
+
+        s.List.EditInLists(board[0].Call.ListId!.Value, "Reason_x0020_for_x0020_Call", "Changed in Lists");
+        await s.Store.RefreshAsync();
+        Assert.Equal(s.Clock.Now, s.Store.LastSynced);
+        Assert.Equal("Changed in Lists", (await s.Store.GetCallAsync(s.Me, board[0].Call.Id))!.Call.Reason);
+    }
+
+    [Fact]
     public async Task Choices_changed_in_Lists_show_without_a_restart()
     {
         var s = await Make();
@@ -174,11 +195,14 @@ public class CallListTests
         s.List.EditInLists(first.Call.ListId!.Value, "Reason_x0020_for_x0020_Call", "Changed in Lists");
         // within the refresh window the board uses its copy
         Assert.NotEqual("Changed in Lists", (await s.Store.GetCallAsync(s.Me, first.Call.Id))!.Call.Reason);
+        // the board's refresh reads the changes; opening the call then shows them
         s.Clock.Now = Now + ListCallStore.RefreshAfter + TimeSpan.FromSeconds(1);
+        await s.Store.GetBoardAsync(s.Me, All);
         Assert.Equal("Changed in Lists", (await s.Store.GetCallAsync(s.Me, first.Call.Id))!.Call.Reason);
 
         await s.List.DeleteItemAsync(first.Call.ListId!.Value);
         s.Clock.Now += ListCallStore.RefreshAfter + TimeSpan.FromSeconds(1);
+        await s.Store.GetBoardAsync(s.Me, All);
         Assert.Null(await s.Store.GetCallAsync(s.Me, first.Call.Id));
     }
 

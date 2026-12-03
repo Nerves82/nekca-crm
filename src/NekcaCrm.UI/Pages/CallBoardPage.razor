@@ -85,7 +85,7 @@ else if (Session.CallSource is { } source)
     }
     else if (openId is { } id)
     {
-        <CallPanel @key="id" CallId="id" Changed="Reload" Close="() => openId = null" />
+        <CallPanel @key="id" CallId="id" Initial="calls.FirstOrDefault(v => v.Call.Id == id)" Changed="Reload" Close="() => openId = null" />
     }
 </div>
 

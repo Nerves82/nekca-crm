@@ -17,6 +17,7 @@
                 <button class="@(Session.Screen == Screen.Settings ? "active" : "")" @onclick="() => Session.Show(Screen.Settings)">Settings</button>
             }
         </nav>
+        <SyncStatus />
         @if (Session.SignedIn)
         {
             <span class="acting" title="@Session.Me.Email">Signed in as @Session.Me.Name</span>

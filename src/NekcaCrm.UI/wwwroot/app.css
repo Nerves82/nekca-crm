@@ -186,3 +186,14 @@ table.list tr.picked td { background: var(--soft); }
 .people-picker select { flex: 1 1 180px; min-width: 160px; }
 .person-chip { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 10px; border-radius: 999px; background: var(--soft); font-size: 14px; }
 .person-chip .link { padding: 0 6px; font-size: 16px; text-decoration: none; }
+.sync-status { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; margin-right: 16px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.sync-status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.sync-status.good .dot { background: var(--good); }
+.sync-status.busy .dot { background: var(--warn); }
+.sync-status.bad .dot { background: var(--bad); }
+.sync-status.bad .text { color: var(--bad); }
+.sync-status .refresh { border: 1px solid var(--line); background: var(--bg, #fff); border-radius: 6px; padding: 4px 10px; font-size: 13px; cursor: pointer; color: var(--fg); }
+.sync-status .refresh:hover:not(:disabled) { background: var(--soft); }
+.sync-status .spin { display: inline-block; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.app-header .sync-status + .acting { margin-left: 0; }

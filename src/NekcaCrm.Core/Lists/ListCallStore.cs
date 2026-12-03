@@ -28,6 +28,15 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
 
     public string? Problem { get; private set; }
     public string Source => $"Microsoft List: {settings.ListName}";
+    public DateTimeOffset? LastSynced => lastSync == DateTimeOffset.MinValue ? null : lastSync;
+    public bool Syncing { get; private set; }
+
+    public Task RefreshAsync() => Locked(async () =>
+    {
+        mapAt = DateTimeOffset.MinValue; // choices and people too
+        await SyncAsync(force: true);
+        return true;
+    });
     private DateTimeOffset Now => clock.GetLocalNow();
 
     // ---------- connecting and refreshing ----------
@@ -66,6 +75,7 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
     {
         var m = await MapAsync();
         if (!force && Now - lastSync < RefreshAfter) return m;
+        Syncing = true;
         try
         {
             var changes = await list.GetChangesAsync();
@@ -81,6 +91,7 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
             // keep showing what we had; say so only if we have nothing
             if (items.Count == 0) throw new CrmException(ex.Message);
         }
+        finally { Syncing = false; }
         return m;
     }
 
@@ -119,9 +130,10 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
         return match is null ? v with { CallerSaved = false } : new CallView(v.Call with { ContactId = match.Id }, match, true);
     }
 
-    private async Task<IReadOnlyList<CallView>> ViewsAsync(StaffMember me, bool force = false)
+    /// <param name="sync">False: use the copy we have (opening a call shouldn't wait for Microsoft 365).</param>
+    private async Task<IReadOnlyList<CallView>> ViewsAsync(StaffMember me, bool force = false, bool sync = true)
     {
-        var m = await SyncAsync(force);
+        var m = sync || items.Count == 0 ? await SyncAsync(force) : await MapAsync();
         var saved = await SavedContactsAsync(me);
         return items.Values.Select(i => View(m, i, saved)).Where(v => CallRules.CanSee(me, v.Call)).ToList();
     }
@@ -156,11 +168,11 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
     });
 
     public Task<CallView?> GetCallAsync(StaffMember me, Guid callId) => Locked(async () =>
-        (await ViewsAsync(me)).FirstOrDefault(v => v.Call.Id == callId));
+        (await ViewsAsync(me, sync: false)).FirstOrDefault(v => v.Call.Id == callId));
 
     public Task<IReadOnlyList<Call>> GetCallsForContactAsync(StaffMember me, Guid contactId) => Locked(async () =>
     {
-        IReadOnlyList<Call> calls = (await ViewsAsync(me)).Where(v => v.Caller.Id == contactId)
+        IReadOnlyList<Call> calls = (await ViewsAsync(me, sync: false)).Where(v => v.Caller.Id == contactId)
             .Select(v => v.Call).OrderByDescending(c => c.ReceivedAt).ToList();
         return calls;
     });
