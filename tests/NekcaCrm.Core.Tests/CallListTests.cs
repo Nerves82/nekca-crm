@@ -303,8 +303,77 @@ public class CallListTests
         Assert.Equal("13", i["WhoLookupId"]);
         Assert.Equal(true, i["VM"]);
         Assert.Equal(3.0, i["Count"]);
-        Assert.Null(i["Tags"]);
+        Assert.Equal("a", i["Tags"]);
         Assert.Equal(new DateTimeOffset(2026, 12, 2, 15, 0, 0, TimeSpan.Zero), i.Modified);
+    }
+
+    [Fact]
+    public void Multi_value_columns_are_read_and_written_the_way_SharePoint_needs()
+    {
+        using var cols = JsonDocument.Parse("""
+            {"value":[
+              {"name":"Department","displayName":"Department","choice":{"displayAs":"checkBoxes","choices":["AA Housing","AA Fuel"]}},
+              {"name":"Who","displayName":"Call Answered By","personOrGroup":{"allowMultipleSelection":true}},
+              {"name":"Status","displayName":"Call Status","choice":{"displayAs":"dropDownMenu","choices":["Attention Needed"]}},
+              {"name":"Town","displayName":"Town of Caller","location":{}}
+            ]}
+            """);
+        var c = GraphListClient.ParseColumns(cols.RootElement);
+        Assert.True(c[0].Multi);
+        Assert.True(c[1].Multi);
+        Assert.False(c[2].Multi);
+        Assert.Equal(ListColumnType.Other, c[3].Type);
+
+        // a single value sent to a multi-value column makes SharePoint answer 500 generalException
+        var wire = GraphListClient.Wire(new Dictionary<string, object?>
+        {
+            ["Department"] = "AA Housing", ["WhoLookupId"] = "13", ["Status"] = "Attention Needed",
+            ["When"] = new DateTimeOffset(2026, 12, 3, 9, 30, 0, TimeSpan.FromHours(-5)),
+        }, c);
+        Assert.Equal("Collection(Edm.String)", wire["Department@odata.type"]);
+        Assert.Equal(["AA Housing"], (string[])wire["Department"]!);
+        Assert.Equal("Collection(Edm.String)", wire["WhoLookupId@odata.type"]);
+        Assert.Equal(["13"], (string[])wire["WhoLookupId"]!);
+        Assert.Equal("Attention Needed", wire["Status"]);
+        Assert.False(wire.ContainsKey("Status@odata.type"));
+        Assert.Equal("2026-12-03T14:30:00Z", wire["When"]);
+
+        using var item = JsonDocument.Parse("""
+            {"id":"7","fields":{"Department":["AA Fuel","AA Housing"],"Who":[{"LookupId":14,"LookupValue":"Sam Fuel","Email":"sam@example.org"}]}}
+            """);
+        var i = GraphListClient.ParseItem(item.RootElement);
+        Assert.Equal("AA Fuel", i["Department"]);
+        Assert.Equal(14.0, i["WhoLookupId"]);
+    }
+
+    [Fact]
+    public async Task A_column_the_List_refuses_is_named_and_the_call_is_still_saved()
+    {
+        var s = await Make(change: l => l.RefuseField = "Town_x0020_of_x0020_Caller");
+        var dept = (await s.Store.GetGroupsAsync()).First(g => g.Name == "Housing");
+        var ex = await Assert.ThrowsAsync<CrmException>(() => s.Store.LogCallAsync(s.Me, new CallEntry
+        {
+            Phone = "8025550189", CallerName = "Fake Caller", Town = "Newport", DepartmentId = dept.Id, Reason = "Question",
+        }));
+        Assert.Contains("was saved", ex.Message);
+        Assert.Contains("Town of Caller", ex.Message);
+        Assert.DoesNotContain("Reason for Call", ex.Message);
+        var row = s.List.Items.Last();
+        Assert.Equal("Question", row["Reason_x0020_for_x0020_Call"]);
+        Assert.False(row.Fields.ContainsKey("Town_x0020_of_x0020_Caller"));
+    }
+
+    [Fact]
+    public async Task Columns_of_unknown_kinds_are_left_alone_when_logging()
+    {
+        var s = await Make(change: l =>
+        {
+            var t = l.Columns.FindIndex(c => c.DisplayName == "Town of Caller");
+            l.Columns[t] = l.Columns[t] with { Type = ListColumnType.Other };
+        });
+        var dept = (await s.Store.GetGroupsAsync()).First(g => g.Name == "Housing");
+        var v = await s.Store.LogCallAsync(s.Me, new CallEntry { Phone = "8025550188", CallerName = "Fake Caller", Town = "Newport", DepartmentId = dept.Id, Reason = "Question" });
+        Assert.False(s.List.Item(v.Call.ListId!.Value).Fields.ContainsKey("Town_x0020_of_x0020_Caller"));
     }
 }
 

@@ -15,6 +15,8 @@ public sealed class GraphListClient(HttpClient http, CallListSettings settings, 
     private const string Graph = "https://graph.microsoft.com/v1.0";
     private string? siteId, listId, deltaLink;
     private bool deltaWorks = true;
+    /// <summary>The List's columns as last read, so writes can send multi-value columns the way SharePoint needs.</summary>
+    private IReadOnlyList<ListColumn> knownColumns = [];
 
     // ---------- finding the site and the List ----------
 
@@ -58,7 +60,7 @@ public sealed class GraphListClient(HttpClient http, CallListSettings settings, 
         var site = await SiteAsync(ct);
         var list = await ListAsync(ct);
         using var doc = await GetAsync($"{Graph}/sites/{site}/lists/{list}/columns", ct);
-        return ParseColumns(doc.RootElement);
+        return knownColumns = ParseColumns(doc.RootElement);
     }
 
     public static IReadOnlyList<ListColumn> ParseColumns(JsonElement root)
@@ -69,18 +71,24 @@ public sealed class GraphListClient(HttpClient http, CallListSettings settings, 
             var type = ListColumnType.Other;
             IReadOnlyList<string> choices = [];
             var fillIn = false;
+            var multi = false;
             if (c.TryGetProperty("text", out var text)) type = text.Bool("allowMultipleLines") ? ListColumnType.Note : ListColumnType.Text;
             else if (c.TryGetProperty("choice", out var choice))
             {
                 type = ListColumnType.Choice;
                 choices = choice.TryGetProperty("choices", out var ch) ? ch.EnumerateArray().Select(x => x.GetString() ?? "").ToList() : [];
                 fillIn = choice.Bool("allowTextEntry");
+                multi = choice.Str("displayAs") == "checkBoxes";
             }
-            else if (c.TryGetProperty("personOrGroup", out _)) type = ListColumnType.Person;
+            else if (c.TryGetProperty("personOrGroup", out var person))
+            {
+                type = ListColumnType.Person;
+                multi = person.Bool("allowMultipleSelection");
+            }
             else if (c.TryGetProperty("boolean", out _)) type = ListColumnType.Boolean;
             else if (c.TryGetProperty("dateTime", out _)) type = ListColumnType.DateTime;
             else if (c.TryGetProperty("number", out _)) type = ListColumnType.Number;
-            result.Add(new ListColumn(c.Str("name") ?? "", c.Str("displayName") ?? "", type, choices, fillIn, c.Bool("readOnly")));
+            result.Add(new ListColumn(c.Str("name") ?? "", c.Str("displayName") ?? "", type, choices, fillIn, c.Bool("readOnly"), multi));
         }
         return result;
     }
@@ -150,14 +158,29 @@ public sealed class GraphListClient(HttpClient http, CallListSettings settings, 
         var fields = new Dictionary<string, object?>();
         if (e.TryGetProperty("fields", out var f))
             foreach (var p in f.EnumerateObject())
+            {
+                if (p.Value.ValueKind == JsonValueKind.Array)
+                {
+                    // multi-value columns: a call has one department, status or person, so use the first value
+                    var first = p.Value.EnumerateArray().FirstOrDefault();
+                    if (first.ValueKind == JsonValueKind.String) fields[p.Name] = first.GetString();
+                    else if (first.ValueKind == JsonValueKind.Object && first.TryGetProperty("LookupId", out var lid))
+                    {
+                        fields[p.Name] = first.Str("LookupValue");
+                        fields.TryAdd(p.Name + "LookupId", lid.ValueKind == JsonValueKind.Number ? lid.GetDouble() : lid.GetString());
+                    }
+                    else fields[p.Name] = null;
+                    continue;
+                }
                 fields[p.Name] = p.Value.ValueKind switch
                 {
                     JsonValueKind.String => p.Value.GetString(),
                     JsonValueKind.Number => p.Value.GetDouble(),
                     JsonValueKind.True => true,
                     JsonValueKind.False => false,
-                    _ => null, // lists and objects (multi-person, lookups) aren't used by the call log
+                    _ => null, // objects (lookups) aren't used by the call log
                 };
+            }
         var modified = e.Str("lastModifiedDateTime") is { } m && DateTimeOffset.TryParse(m, out var d) ? d : DateTimeOffset.MinValue;
         return new ListItem(int.Parse(e.Str("id") ?? "0"), fields, modified);
     }
@@ -218,13 +241,34 @@ public sealed class GraphListClient(HttpClient http, CallListSettings settings, 
     }
 
     /// <summary>Dates go to Graph as UTC ISO strings.</summary>
-    private static Dictionary<string, object?> Wire(IReadOnlyDictionary<string, object?> fields) =>
-        fields.ToDictionary(kv => kv.Key, kv => kv.Value switch
+    private Dictionary<string, object?> Wire(IReadOnlyDictionary<string, object?> fields) => Wire(fields, knownColumns);
+
+    /// <summary>
+    /// Field values as Microsoft Graph wants them: dates in UTC, and multi-value columns (several people, choice
+    /// checkboxes) as a typed collection; SharePoint answers "500 generalException" to a single value there.
+    /// </summary>
+    public static Dictionary<string, object?> Wire(IReadOnlyDictionary<string, object?> fields, IReadOnlyList<ListColumn> columns)
+    {
+        var multi = columns.Where(c => c.Multi)
+            .Select(c => c.Type == ListColumnType.Person ? c.Name + "LookupId" : c.Name).ToHashSet(StringComparer.Ordinal);
+        var wire = new Dictionary<string, object?>();
+        foreach (var (key, value) in fields)
         {
-            DateTimeOffset d => d.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ"),
-            DateTime d => d.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"),
-            var v => v,
-        });
+            var v = value switch
+            {
+                DateTimeOffset d => d.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                DateTime d => d.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                var x => x,
+            };
+            if (multi.Contains(key))
+            {
+                wire[key + "@odata.type"] = "Collection(Edm.String)";
+                v = v is null ? Array.Empty<string>() : new[] { Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) ?? "" };
+            }
+            wire[key] = v;
+        }
+        return wire;
+    }
 
     // ---------- HTTP ----------
 
@@ -265,19 +309,29 @@ public sealed class GraphListClient(HttpClient http, CallListSettings settings, 
     {
         if (response.IsSuccessStatusCode) return;
         var code = "";
+        var detail = "";
         try
         {
             using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
-            code = doc.RootElement.TryGetProperty("error", out var e) ? e.Str("code") ?? "" : "";
+            if (doc.RootElement.TryGetProperty("error", out var e))
+            {
+                code = e.Str("code") ?? "";
+                detail = e.Str("message") ?? "";
+                if (detail.Length > 300) detail = detail[..300] + "…";
+            }
         }
         catch (JsonException) { }
+        // Microsoft's own words help find which column it didn't like
+        var said = detail.Length > 0 && !detail.Equals(code, StringComparison.OrdinalIgnoreCase) ? $" Microsoft said: \"{detail}\"" : "";
         throw new ListException(response.StatusCode switch
         {
             HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden =>
                 "You don't have access to that List, or the app hasn't been allowed to use that SharePoint site yet (ask IT to grant it).",
             HttpStatusCode.NotFound => notFound ?? $"Couldn't find the List \"{settings.ListName}\" or one of its rows.",
-            HttpStatusCode.BadRequest when code.Length > 0 => $"The List refused the change ({code}). A choice or a person may not match the List's columns.",
-            _ => $"Microsoft 365 answered {(int)response.StatusCode} {code}. Try again in a minute.",
+            HttpStatusCode.BadRequest when code.Length > 0 => $"The List refused the change ({code}). A choice or a person may not match the List's columns.{said}",
+            HttpStatusCode.InternalServerError when code.Contains("general", StringComparison.OrdinalIgnoreCase) =>
+                $"The List couldn't save the change (Microsoft 365 answered {(int)response.StatusCode} {code}). One of the List's columns didn't accept what was sent.{said}",
+            _ => $"Microsoft 365 answered {(int)response.StatusCode} {code}. Try again in a minute.{said}",
         });
     }
 }

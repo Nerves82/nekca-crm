@@ -4,7 +4,8 @@ namespace NekcaCrm.Core.Lists;
 public enum ListColumnType { Text, Note, Choice, Person, Boolean, DateTime, Number, Other }
 
 /// <summary>A List column: its internal name (what Graph uses in fields), the name people see, and its choices.</summary>
-public sealed record ListColumn(string Name, string DisplayName, ListColumnType Type, IReadOnlyList<string> Choices, bool AllowsFillIn = false, bool ReadOnly = false)
+/// <param name="Multi">A person or choice column that holds several values (people picker with "allow multiple", or choice checkboxes).</param>
+public sealed record ListColumn(string Name, string DisplayName, ListColumnType Type, IReadOnlyList<string> Choices, bool AllowsFillIn = false, bool ReadOnly = false, bool Multi = false)
 {
     public ListColumn(string name, string displayName, ListColumnType type) : this(name, displayName, type, []) { }
 }

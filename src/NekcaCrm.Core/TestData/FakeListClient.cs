@@ -26,6 +26,14 @@ public sealed class FakeListClient : IListClient
     /// <summary>Set to make every call fail, as if Microsoft 365 couldn't be reached.</summary>
     public string? FailWith { get; set; }
     public int ChangeRequests { get; private set; }
+    /// <summary>Set to a field name to make any write containing it fail like SharePoint's "500 generalException".</summary>
+    public string? RefuseField { get; set; }
+
+    private void CheckWrite(IReadOnlyDictionary<string, object?> fields)
+    {
+        if (RefuseField is { } r && fields.ContainsKey(r))
+            throw new ListException("The List couldn't save the change (Microsoft 365 answered 500 generalException). One of the List's columns didn't accept what was sent.");
+    }
 
     public FakeListClient(TimeProvider clock, FakeCrmData data, bool withInProgressChoice = false, int calls = 40)
     {
@@ -119,6 +127,7 @@ public sealed class FakeListClient : IListClient
     public Task<ListItem> CreateItemAsync(IReadOnlyDictionary<string, object?> fields, CancellationToken ct = default)
     {
         Check();
+        CheckWrite(fields);
         lock (gate)
         {
             var id = nextId++;
@@ -133,6 +142,7 @@ public sealed class FakeListClient : IListClient
     public Task<ListItem> UpdateItemAsync(int id, IReadOnlyDictionary<string, object?> fields, CancellationToken ct = default)
     {
         Check();
+        CheckWrite(fields);
         lock (gate)
         {
             if (!items.TryGetValue(id, out var old)) throw new ListException("Couldn't find that row.");
@@ -158,6 +168,7 @@ public sealed class FakeListClient : IListClient
     }
 
     public ListItem Item(int id) { lock (gate) return items[id]; }
+    public IReadOnlyList<ListItem> Items { get { lock (gate) return items.Values.OrderBy(i => i.Id).ToList(); } }
     public IReadOnlyList<ListItem> All { get { lock (gate) return items.Values.ToList(); } }
 
     /// <summary>Like Graph: dates come back as ISO text, and a choice must be one of the column's choices.</summary>

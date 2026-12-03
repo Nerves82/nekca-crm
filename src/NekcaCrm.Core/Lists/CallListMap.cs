@@ -90,6 +90,10 @@ public sealed partial class CallListMap
 
     public bool Has(CallColumn c) => columns.ContainsKey(c);
     public ListColumn? Column(CallColumn c) => columns.GetValueOrDefault(c);
+
+    /// <summary>The column a written field belongs to, as people see it ("PersonLookupId" → "Call Answered By").</summary>
+    public string DisplayNameOf(string field) =>
+        columns.Values.FirstOrDefault(c => c.Name == field || c.Name + "LookupId" == field)?.DisplayName ?? field;
     private IReadOnlyList<string> Choices(CallColumn c) => columns.TryGetValue(c, out var col) ? col.Choices : [];
 
     /// <summary>The signed-in person as a staff member (matched by email).</summary>
@@ -339,9 +343,13 @@ public sealed partial class CallListMap
 
     private string NameOf(Guid staffId) => Staff.FirstOrDefault(s => s.Id == staffId)?.Name ?? "Someone";
 
+    /// <summary>A column of a kind the call log doesn't know how to fill (location, lookup, hyperlink...): left alone.</summary>
+    private bool Writable(CallColumn c, out ListColumn col) =>
+        columns.TryGetValue(c, out col!) && !col.ReadOnly && col.Type != ListColumnType.Other;
+
     private void Set(Dictionary<string, object?> f, CallColumn c, object? value)
     {
-        if (!columns.TryGetValue(c, out var col) || col.ReadOnly) return;
+        if (!Writable(c, out var col)) return;
         f[col.Name] = col.Type switch
         {
             ListColumnType.Boolean => value,
@@ -366,7 +374,7 @@ public sealed partial class CallListMap
 
     private void SetChoiceOrText(Dictionary<string, object?> f, CallColumn c, string value)
     {
-        if (!columns.TryGetValue(c, out var col) || col.ReadOnly) return;
+        if (!Writable(c, out var col)) return;
         if (col.Type == ListColumnType.Choice)
         {
             var choice = col.Choices.FirstOrDefault(ch => Same(ch, value));
@@ -396,7 +404,7 @@ public sealed partial class CallListMap
 
     private void SetPerson(Dictionary<string, object?> f, CallColumn c, int? lookupId, string? name)
     {
-        if (!columns.TryGetValue(c, out var col) || col.ReadOnly) return;
+        if (!Writable(c, out var col)) return;
         if (col.Type == ListColumnType.Person)
         {
             // a person the site doesn't know can't go in a person column; leave it rather than fail the call
