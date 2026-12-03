@@ -1,0 +1,67 @@
+@* On every page: calls asked for me that aren't closed yet. Click opens the board showing just those; it goes away
+   when there are none. *@
+@implements IDisposable
+@inject CrmSession Session
+
+@if (count > 0)
+{
+    var showing = Session.Screen == Screen.Calls && Session.CallFilter == CallRules.NeedsMeFilter;
+    <div class="needs-me" role="status">
+        <span class="icon" aria-hidden="true">!</span>
+        <span class="text">
+            <strong>@count @(count == 1 ? "call needs" : "calls need") your attention</strong>
+            @if (important > 0) { <span class="important">· @important high importance</span> }
+            @if (oldest is { } o) { <span class="sub-inline">· @(count == 1 ? "came in" : "oldest came in") @Since(o)</span> }
+        </span>
+        @if (!showing) { <button class="primary" @onclick="ShowThem">Show @(count == 1 ? "it" : "them")</button> }
+        else { <span class="sub-inline">Showing them below</span> }
+    </div>
+}
+
+@code {
+    private int count, important;
+    private DateTimeOffset? oldest;
+    private Timer? ticker;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Session.Changed += OnChanged;
+        Session.CallsRead += OnChanged;
+        await Count();
+        // the board reads the List every 20 seconds; this rides on the same sync
+        ticker = new Timer(_ => InvokeAsync(async () => { await Count(); StateHasChanged(); }), null, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(20));
+    }
+
+    private void OnChanged() => InvokeAsync(async () => { await Count(); StateHasChanged(); });
+
+    private async Task Count()
+    {
+        try
+        {
+            var mine = (await Session.Store.GetBoardAsync(Session.Me, CallRules.NeedsMeFilter)).Where(v => CallRules.NeedsMe(v.Call, Session.Me)).ToList();
+            (count, important) = (mine.Count, mine.Count(v => v.Call.HighImportance));
+            oldest = mine.Count > 0 ? mine.Min(v => v.Call.ReceivedAt) : null;
+        }
+        catch (CrmException) { /* the sync status and the board say what's wrong; keep the last count */ }
+    }
+
+    /// <summary>"just now", "12m ago", "3h ago", "yesterday", "on Mon", "on Nov 28".</summary>
+    private string Since(DateTimeOffset at)
+    {
+        var age = CallRules.Age(at, Session.Now);
+        return age == "just now" ? "just now" : age[^1] is 'm' or 'h' ? $"{age} ago" : age == "Yesterday" ? "yesterday" : $"on {age}";
+    }
+
+    private void ShowThem()
+    {
+        Session.CallFilter = CallRules.NeedsMeFilter;
+        Session.Show(Screen.Calls);
+    }
+
+    public void Dispose()
+    {
+        Session.Changed -= OnChanged;
+        Session.CallsRead -= OnChanged;
+        ticker?.Dispose();
+    }
+}

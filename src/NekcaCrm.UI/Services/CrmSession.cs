@@ -169,4 +169,8 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Cor
     }
 
     public void Notify() => Changed?.Invoke();
+
+    /// <summary>Raised after the board reads the calls again (a call was logged, moved or changed), so the banner recounts.</summary>
+    public event Action? CallsRead;
+    public void CallsWereRead() => CallsRead?.Invoke();
 }

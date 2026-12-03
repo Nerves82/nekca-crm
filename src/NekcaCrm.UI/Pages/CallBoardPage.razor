@@ -7,6 +7,7 @@
 <div class="board-toolbar">
     <button class="primary log-btn" accesskey="n" title="Log a call (Alt+N)" @onclick="OpenLogger">+ Log a call</button>
     <button class="chip @(Session.CallFilter.ForMe ? "on" : "")" @onclick="ToggleForMe">For me <span class="count">@forMeCount</span></button>
+    @if (Session.CallFilter.OpenOnly) { <button class="chip on" title="Show closed calls too" @onclick="ShowClosedToo">Open calls only ×</button> }
     <button class="chip @(Session.CallFilter.MyDepartments ? "on" : "")" @onclick="ToggleMine">My departments</button>
     <select class="chip-select" aria-label="Department" value="@Session.CallFilter.DepartmentId" @onchange="SetDepartment">
         <option value="">All departments</option>
@@ -200,6 +201,7 @@ else if (Session.CallSource is { } source)
             forMeCount = (await Session.Store.GetBoardAsync(Session.Me, new CallFilter { ForMe = true, ClosedDays = 0 }))
                 .Count(v => !v.Call.IsClosed);
             loadProblem = Session.CallProblem;
+            Session.CallsWereRead();
         }
         catch (CrmException ex) { loadProblem = ex.Message; }
     }
@@ -213,7 +215,8 @@ else if (Session.CallSource is { } source)
     }), null, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(20));
 
     private async Task Change(CallFilter f) { Session.CallFilter = f; await Reload(); }
-    private Task ToggleForMe() => Change(Session.CallFilter with { ForMe = !Session.CallFilter.ForMe });
+    private Task ToggleForMe() => Change(Session.CallFilter with { ForMe = !Session.CallFilter.ForMe, OpenOnly = false });
+    private Task ShowClosedToo() => Change(Session.CallFilter with { OpenOnly = false });
     private Task ToggleMine() => Change(Session.CallFilter with { MyDepartments = !Session.CallFilter.MyDepartments });
     private Task SetDepartment(ChangeEventArgs e) => Change(Session.CallFilter with { DepartmentId = Guid.TryParse(e.Value as string, out var g) ? g : null });
     private Task SetLocation(ChangeEventArgs e) => Change(Session.CallFilter with { ServiceLocationId = Guid.TryParse(e.Value as string, out var g) ? g : null });
