@@ -134,6 +134,29 @@ public class CallStoreTests
     }
 
     [Fact]
+    public async Task The_banner_counts_my_open_calls_and_they_leave_when_closed()
+    {
+        var (store, d, _) = Make();
+        var robin = Named(d, "Robin");
+        var lee = Named(d, "Lee");
+        var view = await store.LogCallAsync(robin, new CallEntry
+        {
+            Phone = "(802) 555-0198", CallerName = "Banner Testcaller", DepartmentId = Dept(d, "Housing"),
+            Reason = "Needs a call back", Status = CallStatus.AttentionNeeded, RequestedStaffIds = [Named(d, "Pat").Id, lee.Id],
+        });
+        Assert.True(CallRules.NeedsMe(view.Call, lee));
+        Assert.False(CallRules.NeedsMe(view.Call, robin));
+        Assert.Contains(await store.GetBoardAsync(lee, CallRules.NeedsMeFilter), v => v.Call.Id == view.Call.Id);
+        Assert.All(await store.GetBoardAsync(lee, CallRules.NeedsMeFilter), v => Assert.True(CallRules.NeedsMe(v.Call, lee)));
+
+        await store.MoveCallAsync(lee, view.Call.Id, CallStatus.ClosedFollowUp, "Called back");
+        var after = await store.GetBoardAsync(lee, CallRules.NeedsMeFilter);
+        Assert.DoesNotContain(after, v => v.Call.Id == view.Call.Id);
+        // still there with the plain For me filter, in the closed lane
+        Assert.Contains(await store.GetBoardAsync(lee, new CallFilter { ForMe = true }), v => v.Call.Id == view.Call.Id);
+    }
+
+    [Fact]
     public async Task A_known_phone_number_reuses_the_caller_and_adds_the_department()
     {
         var (store, d, _) = Make();

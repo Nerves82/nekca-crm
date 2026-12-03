@@ -206,3 +206,10 @@ table.list tr.picked td { background: var(--soft); }
 .person-list .group-title { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 8px 4px 2px; }
 .person-option { display: block; width: 100%; text-align: left; border: none; background: transparent; padding: 6px 8px; border-radius: 6px; font-size: 14px; cursor: pointer; color: var(--fg); }
 .person-option:hover, .person-option:focus-visible { background: var(--soft); }
+.needs-me { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 16px; background: #fdecea; color: #6b1d16; border-bottom: 1px solid #f2c4bd; font-size: 14px; }
+.needs-me .icon { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #b3261e; color: #fff; font-weight: 700; flex: none; }
+.needs-me .text { flex: 1 1 auto; }
+.needs-me .important { color: #b3261e; font-weight: 600; margin-left: 4px; }
+.needs-me .sub-inline { margin-left: 4px; }
+.needs-me button { padding: 4px 14px; }
+@media (prefers-color-scheme: dark) { .needs-me { background: #3a1d1a; color: #f6d2cd; border-bottom-color: #5c2b26; } .needs-me .important { color: #ff8a80; } }

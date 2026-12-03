@@ -110,6 +110,8 @@ public sealed record CallFilter
 {
     /// <summary>Only calls whose requested staff member is me.</summary>
     public bool ForMe { get; init; }
+    /// <summary>Hide closed calls (the "needs your attention" banner's view).</summary>
+    public bool OpenOnly { get; init; }
     /// <summary>Only calls for my departments (otherwise every call I may see).</summary>
     public bool MyDepartments { get; init; }
     public Guid? DepartmentId { get; init; }

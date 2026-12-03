@@ -41,6 +41,7 @@
 {
     <div class="banner dev">Development build: made-up test data only. Changes are not saved when the app closes.</div>
 }
+@if (Session.Ready) { <NeedsMeBanner @key="Session.Me.Id" /> }
 <main class="page @(Session.Screen == Screen.Calls ? "wide" : "")">
     @if (!Session.Ready)
     {

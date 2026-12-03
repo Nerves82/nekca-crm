@@ -92,10 +92,17 @@ public static class CallRules
         ? calls.OrderByDescending(v => v.Call.ClosedAt ?? v.Call.ReceivedAt)
         : calls.OrderByDescending(v => v.Call.HighImportance).ThenBy(v => v.Call.ReceivedAt);
 
+    /// <summary>A call asked for me (among others or alone) that isn't closed: the banner counts these.</summary>
+    public static bool NeedsMe(Call c, StaffMember me) => !c.IsClosed && c.RequestedStaffIds.Contains(me.Id);
+
+    /// <summary>The board filter the banner opens: my open calls, in every department and location.</summary>
+    public static CallFilter NeedsMeFilter => new() { ForMe = true, OpenOnly = true };
+
     public static bool Matches(CallView v, CallFilter f, StaffMember me, DateTimeOffset now)
     {
         var c = v.Call;
         if (f.ForMe && !c.RequestedStaffIds.Contains(me.Id)) return false;
+        if (f.OpenOnly && c.IsClosed) return false;
         if (f.MyDepartments && !me.GroupIds.Contains(c.DepartmentId)) return false;
         if (f.DepartmentId is { } d && c.DepartmentId != d) return false;
         if (f.ServiceLocationId is { } l && c.ServiceLocationId != l) return false;
