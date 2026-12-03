@@ -55,6 +55,7 @@
                     </li>
                     @if (c.Optional.Count > 0) { <li class="bad">Not found (optional): @string.Join(", ", c.Optional)</li> }
                     <li>@c.Rows row@(c.Rows == 1 ? "" : "s") in the List</li>
+                    @foreach (var n in c.Notes) { <li class="info">@n</li> }
                 </ul>
                 @if (c.Ok) { <p class="note">This List works. Save, then restart NEKCA CRM.</p> }
             }
