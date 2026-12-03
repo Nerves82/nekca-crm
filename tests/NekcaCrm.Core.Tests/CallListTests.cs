@@ -347,6 +347,23 @@ public class CallListTests
     }
 
     [Fact]
+    public async Task A_column_the_List_refuses_is_named_and_the_call_is_still_saved()
+    {
+        var s = await Make(change: l => l.RefuseField = "Town_x0020_of_x0020_Caller");
+        var dept = (await s.Store.GetGroupsAsync()).First(g => g.Name == "Housing");
+        var ex = await Assert.ThrowsAsync<CrmException>(() => s.Store.LogCallAsync(s.Me, new CallEntry
+        {
+            Phone = "8025550189", CallerName = "Fake Caller", Town = "Newport", DepartmentId = dept.Id, Reason = "Question",
+        }));
+        Assert.Contains("was saved", ex.Message);
+        Assert.Contains("Town of Caller", ex.Message);
+        Assert.DoesNotContain("Reason for Call", ex.Message);
+        var row = s.List.Items.Last();
+        Assert.Equal("Question", row["Reason_x0020_for_x0020_Call"]);
+        Assert.False(row.Fields.ContainsKey("Town_x0020_of_x0020_Caller"));
+    }
+
+    [Fact]
     public async Task Columns_of_unknown_kinds_are_left_alone_when_logging()
     {
         var s = await Make(change: l =>

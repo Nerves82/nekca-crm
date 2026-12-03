@@ -196,11 +196,40 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
                 ?? (await ViewsAsync(me)).Select(v => v.Caller).FirstOrDefault(c => c.Id == id)
                 ?? throw new CrmException("That caller doesn't exist.");
         }
-        var created = await list.CreateItemAsync(m.NewItem(entry, caller, me, Now, m.LookupForEmail(me.Email)));
+        var fields = m.NewItem(entry, caller, me, Now, m.LookupForEmail(me.Email));
+        ListItem created;
+        IReadOnlyList<string> refused = [];
+        try { created = await list.CreateItemAsync(fields); }
+        catch (ListException first) when (first.Message.Contains("couldn't save", StringComparison.Ordinal))
+        {
+            (created, refused) = await CreateInStagesAsync(m, fields, first);
+        }
         items[created.Id] = created;
         loggedHere[created.Id] = Now;
-        return View(m, created, await SavedContactsAsync(me));
+        var view = View(m, created, await SavedContactsAsync(me));
+        if (refused.Count > 0)
+            throw new CrmException($"Call #{view.Call.Number} was saved, but the List didn't accept these columns, so they're empty: "
+                + $"{string.Join("; ", refused)}. Don't log it again; fill them in in Lists, and send this message to whoever looks after NEKCA CRM.");
+        return view;
     });
+
+    /// <summary>
+    /// SharePoint answered "500 generalException" to the whole row, which doesn't say which column it disliked. Save an
+    /// empty row, then each field on its own, so the call is saved and the column that fails is named.
+    /// </summary>
+    private async Task<(ListItem Item, IReadOnlyList<string> Refused)> CreateInStagesAsync(CallListMap m, Dictionary<string, object?> fields, ListException first)
+    {
+        ListItem item;
+        try { item = await list.CreateItemAsync(new Dictionary<string, object?>()); }
+        catch (ListException) { throw first; }
+        var refused = new List<string>();
+        foreach (var (key, value) in fields)
+        {
+            try { item = await list.UpdateItemAsync(item.Id, new Dictionary<string, object?> { [key] = value }); }
+            catch (ListException ex) { refused.Add($"{m.DisplayNameOf(key)} ({ex.Message})"); }
+        }
+        return (item, refused);
+    }
 
     public Task UndoLogCallAsync(StaffMember me, Guid callId) => Locked(async () =>
     {

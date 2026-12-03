@@ -90,6 +90,10 @@ public sealed partial class CallListMap
 
     public bool Has(CallColumn c) => columns.ContainsKey(c);
     public ListColumn? Column(CallColumn c) => columns.GetValueOrDefault(c);
+
+    /// <summary>The column a written field belongs to, as people see it ("PersonLookupId" → "Call Answered By").</summary>
+    public string DisplayNameOf(string field) =>
+        columns.Values.FirstOrDefault(c => c.Name == field || c.Name + "LookupId" == field)?.DisplayName ?? field;
     private IReadOnlyList<string> Choices(CallColumn c) => columns.TryGetValue(c, out var col) ? col.Choices : [];
 
     /// <summary>The signed-in person as a staff member (matched by email).</summary>
