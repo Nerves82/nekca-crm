@@ -29,6 +29,18 @@ public class CallListTests
     private static readonly CallFilter All = new() { ClosedDays = 30 };
 
     [Fact]
+    public void Settings_saved_before_my_departments_still_read()
+    {
+        var old = """{"UseList":true,"ListName":"Phone Log TEST","LaneOrder":["Attention Needed"]}""";
+        var s = JsonSerializer.Deserialize<CallListSettings>(old)!;
+        Assert.Empty(s.MyDepartments);
+        Assert.Equal(["Attention Needed"], s.LaneOrder);
+        var mine = Guid.NewGuid().ToString();
+        var again = JsonSerializer.Deserialize<CallListSettings>(JsonSerializer.Serialize(s with { MyDepartments = [mine] }))!;
+        Assert.Equal([mine], again.MyDepartments);
+    }
+
+    [Fact]
     public async Task Old_rows_keep_their_own_department_and_stay_out_of_the_month_window()
     {
         var s = await Make(change: l => l.WithOldRows(Now));

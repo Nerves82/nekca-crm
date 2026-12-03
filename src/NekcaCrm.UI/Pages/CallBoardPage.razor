@@ -8,7 +8,14 @@
     <button class="primary log-btn" accesskey="n" title="Log a call (Alt+N)" @onclick="OpenLogger">+ Log a call</button>
     <button class="chip @(Session.CallFilter.ForMe ? "on" : "")" @onclick="ToggleForMe">For me <span class="count">@forMeCount</span></button>
     @if (Session.CallFilter.OpenOnly) { <button class="chip on" title="Show closed calls too" @onclick="ShowClosedToo">Open calls only ×</button> }
-    <button class="chip @(Session.CallFilter.MyDepartments ? "on" : "")" @onclick="ToggleMine">My departments</button>
+    <span class="chip-group">
+        <button class="chip @(Session.CallFilter.MyDepartments ? "on" : "")" @onclick="ToggleMine"
+                title="@(Session.Me.GroupIds.Count == 0 ? "Choose your departments first" : string.Join(", ", Session.Me.GroupIds.Select(Session.GroupName)))">My departments@(Session.Me.GroupIds.Count > 0 ? $" ({Session.Me.GroupIds.Count})" : "")</button>
+        @if (Session.CanChooseMyDepartments)
+        {
+            <button class="chip edit-mine" title="Choose your departments" aria-label="Choose your departments" @onclick="() => choosingMine = !choosingMine">✎</button>
+        }
+    </span>
     <select class="chip-select" aria-label="Department" value="@Session.CallFilter.DepartmentId" @onchange="SetDepartment">
         <option value="">All departments</option>
         @foreach (var g in Session.ActiveGroups) { <option value="@g.Id">@g.Name</option> }
@@ -21,6 +28,20 @@
            @oninput="SetSearch" aria-label="Search calls" />
 </div>
 
+@if (choosingMine)
+{
+    <div class="choose-mine" role="group" aria-label="Your departments">
+        <span class="note">Which departments do you work in? (Saved on this computer.)</span>
+        <div class="dept-pills">
+            @foreach (var g in Session.ActiveGroups)
+            {
+                var on = Session.Me.GroupIds.Contains(g.Id);
+                <button type="button" class="dept @Session.DeptColor(g.Id) @(on ? "picked" : "")" aria-pressed="@on" @onclick="() => ToggleMyDept(g.Id)">@(on ? "✓ " : "")@g.Name</button>
+            }
+        </div>
+        <button class="primary" @onclick="DoneChoosing">Done</button>
+    </div>
+}
 @if (loadProblem is not null)
 {
     <div class="banner problem-banner" role="alert">@loadProblem <button class="link" @onclick="Reload">Try again</button></div>
@@ -65,7 +86,7 @@ else if (Session.CallSource is { } source)
                     <div class="top"><span class="who">@v.Caller.DisplayName</span><span class="age" title="@c.ReceivedAt.ToLocalTime().ToString("g")">@CallRules.Age(c.ReceivedAt, Session.Now)</span></div>
                     <div class="reason">@c.Reason</div>
                     <div class="meta">
-                        <span class="dept">@Session.GroupName(c.DepartmentId)</span>
+                        <span class="dept @Session.DeptColor(c.DepartmentId)">@Session.GroupName(c.DepartmentId)</span>
                         @if (c.RequestedStaffIds.Count > 0)
                         {
                             var forMe = c.RequestedStaffIds.Contains(Session.Me.Id);
@@ -234,7 +255,31 @@ else if (Session.CallSource is { } source)
     }
 
     private Task ShowClosedToo() => Change(Session.CallFilter with { OpenOnly = false });
-    private Task ToggleMine() => Change(Session.CallFilter with { MyDepartments = !Session.CallFilter.MyDepartments });
+    private bool choosingMine;
+
+    private Task ToggleMine()
+    {
+        // on a List nobody has departments until they pick them: ask instead of showing an empty board
+        if (!Session.CallFilter.MyDepartments && Session.Me.GroupIds.Count == 0 && Session.CanChooseMyDepartments)
+        {
+            choosingMine = true;
+            return Task.CompletedTask;
+        }
+        return Change(Session.CallFilter with { MyDepartments = !Session.CallFilter.MyDepartments });
+    }
+
+    private void ToggleMyDept(Guid id)
+    {
+        var set = Session.Me.GroupIds.ToHashSet();
+        if (!set.Remove(id)) set.Add(id);
+        Session.SetMyDepartments(set); // the board reloads (session changed)
+    }
+
+    private Task DoneChoosing()
+    {
+        choosingMine = false;
+        return Change(Session.CallFilter with { MyDepartments = Session.Me.GroupIds.Count > 0 });
+    }
     private Task SetDepartment(ChangeEventArgs e) => Change(Session.CallFilter with { DepartmentId = Guid.TryParse(e.Value as string, out var g) ? g : null });
     private Task SetLocation(ChangeEventArgs e) => Change(Session.CallFilter with { ServiceLocationId = Guid.TryParse(e.Value as string, out var g) ? g : null });
     private Task SetSearch(ChangeEventArgs e) => Change(Session.CallFilter with { Search = e.Value as string });
