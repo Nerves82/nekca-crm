@@ -138,7 +138,7 @@ public sealed partial class CallListMap
             AnsweredBy = answeredBy ?? Guid.Empty,
             ReceivedAt = received,
             Reason = Text(item, CallColumn.Reason) is { Length: > 0 } r ? r : "(no reason given)",
-            RequestedStaffId = Person(item, CallColumn.RequestedStaff),
+            RequestedStaffIds = People(item, CallColumn.RequestedStaff),
             Status = status,
             StatusLabel = statusText.Length > 0 ? statusText : null,
             ServiceLocationId = LocationFor(Text(item, CallColumn.ServiceLocation))?.Id,
@@ -211,6 +211,46 @@ public sealed partial class CallListMap
         } : null;
 
     /// <summary>A person column (or a text column holding a name) as a staff id.</summary>
+    /// <summary>Lookup ids from a person field: one ("13"), or several (a multi-person column).</summary>
+    private static IEnumerable<int> LookupIds(object? raw) => raw switch
+    {
+        null => [],
+        int i => [i],
+        double d => [(int)d],
+        string s => s.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(x => int.TryParse(x, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : (int?)null).OfType<int>(),
+        System.Collections.IEnumerable many => many.Cast<object?>().SelectMany(LookupIds),
+        _ => [],
+    };
+
+    /// <summary>Everyone in a person column (several, if the List allows it); names in a text column, separated by ";".</summary>
+    private IReadOnlyList<Guid> People(ListItem item, CallColumn c)
+    {
+        if (!columns.TryGetValue(c, out var col)) return [];
+        if (col.Type == ListColumnType.Person)
+            return LookupIds(item[col.Name + "LookupId"])
+                .Select(id => staffByLookup.TryGetValue(id, out var s) ? s.Id : StableId("user", id.ToString(CultureInfo.InvariantCulture)))
+                .Distinct().ToList();
+        return Text(item, c).Split(';', ',').Select(n => n.Trim()).Where(n => n.Length > 0)
+            .Select(n => Staff.FirstOrDefault(s => Same(s.Name, n) || Same(s.Email, n))?.Id).OfType<Guid>().Distinct().ToList();
+    }
+
+    /// <summary>
+    /// Several people in one column: all of them if the List's column allows several, otherwise the first; in a text
+    /// column, their names separated by "; ".
+    /// </summary>
+    private void SetPeople(Dictionary<string, object?> f, CallColumn c, IReadOnlyList<Guid> people)
+    {
+        if (!Writable(c, out var col)) return;
+        if (col.Type == ListColumnType.Person)
+        {
+            var ids = people.Select(LookupFor).OfType<int>().Distinct().Select(i => i.ToString(CultureInfo.InvariantCulture)).ToArray();
+            if (ids.Length == 0) return;
+            f[col.Name + "LookupId"] = col.Multi ? ids : ids[0];
+        }
+        else f[col.Name] = string.Join("; ", people.Select(NameOf));
+    }
+
     private Guid? Person(ListItem item, CallColumn c)
     {
         if (!columns.TryGetValue(c, out var col)) return null;
@@ -282,7 +322,7 @@ public sealed partial class CallListMap
         // the List has no details column, so details ride along with the reason
         if (!string.IsNullOrWhiteSpace(entry.Details)) Set(f, CallColumn.Reason, $"{entry.Reason.Trim()} — {entry.Details.Trim()}");
         SetPerson(f, CallColumn.AnsweredBy, lookupForMe, me.Name);
-        if (entry.RequestedStaffId is { } r) SetPerson(f, CallColumn.RequestedStaff, LookupFor(r), Staff.FirstOrDefault(s => s.Id == r)?.Name);
+        if (entry.RequestedStaffIds.Count > 0) SetPeople(f, CallColumn.RequestedStaff, entry.RequestedStaffIds);
         if (entry.StatusLabel is { } label) SetStatus(f, label);
         else SetStatus(f, entry.Status);
         if (entry.ServiceLocationId is { } loc && Locations.FirstOrDefault(l => l.Id == loc) is { } l) SetChoiceOrText(f, CallColumn.ServiceLocation, l.Name);
@@ -325,10 +365,10 @@ public sealed partial class CallListMap
         return f;
     }
 
-    public Dictionary<string, object?> DetailFields(Guid? requestedStaffId, bool highImportance, bool fromVoicemail, Guid? serviceLocationId)
+    public Dictionary<string, object?> DetailFields(IReadOnlyList<Guid> requestedStaffIds, bool highImportance, bool fromVoicemail, Guid? serviceLocationId)
     {
         var f = new Dictionary<string, object?>();
-        if (requestedStaffId is { } r) SetPerson(f, CallColumn.RequestedStaff, LookupFor(r), Staff.FirstOrDefault(s => s.Id == r)?.Name);
+        if (requestedStaffIds.Count > 0) SetPeople(f, CallColumn.RequestedStaff, requestedStaffIds);
         else if (Has(CallColumn.RequestedStaff)) Clear(f, CallColumn.RequestedStaff);
         Set(f, CallColumn.HighImportance, highImportance);
         Set(f, CallColumn.FromVoicemail, fromVoicemail);

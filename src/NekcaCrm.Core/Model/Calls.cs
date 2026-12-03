@@ -53,8 +53,14 @@ public sealed record Call
     /// <summary>One line: why they called.</summary>
     public string Reason { get; init; } = "";
     public string? Details { get; init; }
-    /// <summary>The staff member the caller asked for; they get the alert.</summary>
-    public Guid? RequestedStaffId { get; init; }
+    /// <summary>The staff members the caller asked for (any number); they get the alert.</summary>
+    public IReadOnlyList<Guid> RequestedStaffIds { get; init; } = [];
+    /// <summary>The first person asked for (older code and data had one).</summary>
+    public Guid? RequestedStaffId
+    {
+        get => RequestedStaffIds.Count > 0 ? RequestedStaffIds[0] : null;
+        init => RequestedStaffIds = value is { } v ? [v] : [];
+    }
     public CallStatus Status { get; init; } = CallStatus.ClosedFirstContact;
     /// <summary>On a Microsoft List: the row's Call Status exactly as the List has it (the board's lane). Null otherwise.</summary>
     public string? StatusLabel { get; init; }
@@ -82,7 +88,13 @@ public sealed record CallEntry
     public Guid DepartmentId { get; init; }
     public string Reason { get; init; } = "";
     public string? Details { get; init; }
-    public Guid? RequestedStaffId { get; init; }
+    /// <summary>The staff members the caller asked for (any number).</summary>
+    public IReadOnlyList<Guid> RequestedStaffIds { get; init; } = [];
+    public Guid? RequestedStaffId
+    {
+        get => RequestedStaffIds.Count > 0 ? RequestedStaffIds[0] : null;
+        init => RequestedStaffIds = value is { } v ? [v] : [];
+    }
     public CallStatus Status { get; init; } = CallStatus.ClosedFirstContact;
     /// <summary>On a Microsoft List: one of the List's Call Status choices, used instead of <see cref="Status"/>.</summary>
     public string? StatusLabel { get; init; }

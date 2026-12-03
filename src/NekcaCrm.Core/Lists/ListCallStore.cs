@@ -273,11 +273,11 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
         return fields;
     }
 
-    public Task<CallView> UpdateCallAsync(StaffMember me, Guid callId, Guid? requestedStaffId, bool highImportance, bool fromVoicemail, Guid? serviceLocationId) =>
+    public Task<CallView> UpdateCallAsync(StaffMember me, Guid callId, IReadOnlyList<Guid> requestedStaffIds, bool highImportance, bool fromVoicemail, Guid? serviceLocationId) =>
         Locked(async () =>
         {
             var (m, _, itemId) = await RequireAsync(me, callId);
-            return await SaveAsync(me, itemId, m.DetailFields(requestedStaffId, highImportance, fromVoicemail, serviceLocationId));
+            return await SaveAsync(me, itemId, m.DetailFields(requestedStaffIds, highImportance, fromVoicemail, serviceLocationId));
         });
 
     // ---------- lists that come from the List's choices and people ----------

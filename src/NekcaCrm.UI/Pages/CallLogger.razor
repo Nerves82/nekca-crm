@@ -41,28 +41,30 @@
         <label>Department
             <select @bind="departmentId">
                 <option value="@Guid.Empty">Choose…</option>
-                @foreach (var g in DepartmentOrder()) { <option value="@g.Id">@g.Name@(Departments.Description(g.Name) is { } d ? $" ({d})" : "")</option> }
+                @{ var recentDepts = Session.RecentDepartments.Select(id => Session.ActiveGroups.FirstOrDefault(g => g.Id == id)).OfType<StaffGroup>().ToList(); }
+                @if (recentDepts.Count > 0)
+                {
+                    <optgroup label="Recent">
+                        @foreach (var g in recentDepts) { <option value="@g.Id">@DeptLabel(g)</option> }
+                    </optgroup>
+                    <optgroup label="All departments">
+                        @foreach (var g in DepartmentOrder().Except(recentDepts)) { <option value="@g.Id">@DeptLabel(g)</option> }
+                    </optgroup>
+                }
+                else
+                {
+                    @foreach (var g in DepartmentOrder()) { <option value="@g.Id">@DeptLabel(g)</option> }
+                }
             </select>
         </label>
         <label>Why did they call?
             <input @bind="reason" placeholder="e.g. Delivery hasn't come yet" autocomplete="off" maxlength="200" />
         </label>
         <details><summary>Add details</summary><textarea rows="2" @bind="details"></textarea></details>
-        <label>Asked for (optional)
-            <select @bind="requestedId">
-                <option value="@Guid.Empty">Nobody in particular</option>
-                @{ var inDept = Session.Staff.Where(s => s.GroupIds.Contains(departmentId)).ToList(); }
-                @if (inDept.Count > 0)
-                {
-                    <optgroup label="@($"In {Session.GroupName(departmentId)}")">
-                        @foreach (var s in inDept) { <option value="@s.Id">@s.Name</option> }
-                    </optgroup>
-                }
-                <optgroup label="Everyone">
-                    @foreach (var s in Session.Staff.Except(inDept)) { <option value="@s.Id">@s.Name</option> }
-                </optgroup>
-            </select>
-        </label>
+        <div class="field">
+            <span class="field-label">Asked for (optional, any number of people)</span>
+            <PeoplePicker @bind-Selected="requested" DepartmentId="departmentId" />
+        </div>
         <div class="segmented" role="radiogroup" aria-label="Status">
             @if (Session.ListLanes)
             {
@@ -109,7 +111,8 @@
     private ElementReference phoneBox;
     private string phone = "", name = "", town = "", reason = "", details = "";
     private bool important, voicemail, changeTime;
-    private Guid departmentId, requestedId, locationId;
+    private Guid departmentId, locationId;
+    private IReadOnlyList<Guid> requested = [];
     private CallStatus status = CallStatus.ClosedFirstContact;
     private string? statusLabel;
     private DateTime receivedAt;
@@ -137,7 +140,7 @@
         departmentId = Session.LastDepartmentId
             ?? Session.ActiveGroups.Select(g => g.Id).FirstOrDefault(Session.Me.GroupIds.Contains);
         locationId = Session.LastLocationId ?? Guid.Empty;
-        requestedId = Guid.Empty;
+        requested = [];
         status = CallStatus.ClosedFirstContact;
         statusLabel = Session.ListLanes
             ? Session.StatusChoices.FirstOrDefault(s => NekcaCrm.Core.Lists.CallListMap.StatusFor(s) == CallStatus.ClosedFirstContact) ?? Session.StatusChoices[0]
@@ -153,6 +156,8 @@
     private static DateTime Minute(DateTime t) => new(t.Year, t.Month, t.Day, t.Hour, t.Minute, 0);
 
     /// <summary>The last department used first, then my own, then the rest.</summary>
+    private static string DeptLabel(StaffGroup g) => g.Name + (Departments.Description(g.Name) is { } d ? $" ({d})" : "");
+
     private IEnumerable<StaffGroup> DepartmentOrder() =>
         Session.ActiveGroups.OrderBy(g => g.Id == Session.LastDepartmentId ? 0 : Session.Me.GroupIds.Contains(g.Id) ? 1 : 2).ThenBy(g => g.Name);
 
@@ -185,7 +190,7 @@
         var entry = new CallEntry
         {
             ContactId = caller?.Id, Phone = phone, CallerName = name, Town = town, DepartmentId = departmentId,
-            Reason = reason, Details = details, RequestedStaffId = requestedId == Guid.Empty ? null : requestedId,
+            Reason = reason, Details = details, RequestedStaffIds = requested,
             Status = status, StatusLabel = Session.ListLanes ? statusLabel : null, ServiceLocationId = locationId == Guid.Empty ? null : locationId,
             HighImportance = important, FromVoicemail = voicemail,
             ReceivedAt = changeTime ? new DateTimeOffset(receivedAt, Session.Now.Offset) : null,
@@ -194,6 +199,7 @@
         {
             var saved = await Session.Store.LogCallAsync(Session.Me, entry);
             Session.LastDepartmentId = departmentId;
+            Session.RememberPicks(departmentId, requested);
             Session.LastLocationId = locationId == Guid.Empty ? null : locationId;
             Reset();
             await Saved.InvokeAsync(saved);

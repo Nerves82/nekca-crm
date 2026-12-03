@@ -50,7 +50,7 @@ public static class CallRules
     /// and calls they answered.
     /// </summary>
     public static bool CanSee(StaffMember me, Call c) =>
-        me.IsAdmin || me.SeesAllCalls || me.GroupIds.Contains(c.DepartmentId) || c.RequestedStaffId == me.Id || c.AnsweredBy == me.Id;
+        me.IsAdmin || me.SeesAllCalls || me.GroupIds.Contains(c.DepartmentId) || c.RequestedStaffIds.Contains(me.Id) || c.AnsweredBy == me.Id;
 
     public static IReadOnlyList<string> Problems(CallEntry e, DateTimeOffset now)
     {
@@ -95,7 +95,7 @@ public static class CallRules
     public static bool Matches(CallView v, CallFilter f, StaffMember me, DateTimeOffset now)
     {
         var c = v.Call;
-        if (f.ForMe && c.RequestedStaffId != me.Id) return false;
+        if (f.ForMe && !c.RequestedStaffIds.Contains(me.Id)) return false;
         if (f.MyDepartments && !me.GroupIds.Contains(c.DepartmentId)) return false;
         if (f.DepartmentId is { } d && c.DepartmentId != d) return false;
         if (f.ServiceLocationId is { } l && c.ServiceLocationId != l) return false;

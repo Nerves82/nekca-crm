@@ -1,0 +1,50 @@
+@* "Asked for": any number of people, shown as chips; the list offers recent picks first, then the department's staff. *@
+@inject CrmSession Session
+
+<div class="people-picker">
+    @foreach (var id in Selected)
+    {
+        <span class="person-chip">@Session.StaffName(id)<button type="button" class="link" aria-label="Remove @Session.StaffName(id)" @onclick="() => Remove(id)">×</button></span>
+    }
+    <select @key="resetKey" aria-label="@Label" @onchange="Add">
+        <option value="" selected>@(Selected.Count == 0 ? "Nobody in particular" : "Add another person…")</option>
+        @{
+            var left = Session.Staff.Where(s => !Selected.Contains(s.Id)).ToList();
+            var recent = Session.RecentStaff.Select(id => left.FirstOrDefault(s => s.Id == id)).OfType<StaffMember>().ToList();
+            var inDept = DepartmentId is { } d && d != Guid.Empty ? left.Where(s => s.GroupIds.Contains(d)).ToList() : [];
+        }
+        @if (recent.Count > 0)
+        {
+            <optgroup label="Recent">
+                @foreach (var s in recent) { <option value="@s.Id">@s.Name</option> }
+            </optgroup>
+        }
+        @if (inDept.Count > 0)
+        {
+            <optgroup label="@($"In {Session.GroupName(DepartmentId!.Value)}")">
+                @foreach (var s in inDept) { <option value="@s.Id">@s.Name</option> }
+            </optgroup>
+        }
+        <optgroup label="Everyone">
+            @foreach (var s in left.Except(inDept).OrderBy(s => s.Name)) { <option value="@s.Id">@s.Name</option> }
+        </optgroup>
+    </select>
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<Guid> Selected { get; set; } = [];
+    [Parameter] public EventCallback<IReadOnlyList<Guid>> SelectedChanged { get; set; }
+    [Parameter] public Guid? DepartmentId { get; set; }
+    [Parameter] public string Label { get; set; } = "Asked for";
+
+    /// <summary>A new key redraws the list so it goes back to "Add another person…" after each pick.</summary>
+    private int resetKey;
+
+    private Task Add(ChangeEventArgs e)
+    {
+        resetKey++;
+        return Guid.TryParse(e.Value as string, out var id) && !Selected.Contains(id) ? SelectedChanged.InvokeAsync([.. Selected, id]) : Task.CompletedTask;
+    }
+
+    private Task Remove(Guid id) => SelectedChanged.InvokeAsync(Selected.Where(x => x != id).ToList());
+}

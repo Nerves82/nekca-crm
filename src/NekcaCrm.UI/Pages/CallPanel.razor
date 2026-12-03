@@ -38,12 +38,10 @@
         @if (editing)
         {
         <div class="edit">
-            <label>Asked for
-                <select @bind="requestedId">
-                    <option value="@Guid.Empty">Nobody in particular</option>
-                    @foreach (var s in Session.Staff) { <option value="@s.Id">@s.Name</option> }
-                </select>
-            </label>
+            <div class="field">
+                <span class="field-label">Asked for</span>
+                <PeoplePicker @bind-Selected="requested" DepartmentId="c.DepartmentId" />
+            </div>
             <label>Service location
                 <select @bind="locationId">
                     <option value="@Guid.Empty">—</option>
@@ -57,7 +55,7 @@
             <button @onclick="SaveChanges">Save changes</button>
         </div>
         }
-        @if (c.RequestedStaffId is { } r && !editing) { <p class="note">For @Session.StaffName(r)@(c.ServiceLocationId is not null ? $" · {Session.LocationName(c.ServiceLocationId)}" : "")</p> }
+        @if (c.RequestedStaffIds.Count > 0 && !editing) { <p class="note">For @string.Join(", ", c.RequestedStaffIds.Select(Session.StaffName))@(c.ServiceLocationId is not null ? $" · {Session.LocationName(c.ServiceLocationId)}" : "")</p> }
 
         <h3>Follow-up notes</h3>
         @if (c.Notes.Count == 0) { <p class="note">None yet.</p> }
@@ -124,7 +122,8 @@
     private string note = "";
     private string? error;
     private bool editing, important, voicemail;
-    private Guid requestedId, locationId;
+    private Guid locationId;
+    private IReadOnlyList<Guid> requested = [];
 
     protected override async Task OnInitializedAsync() => await Load();
 
@@ -134,7 +133,7 @@
         if (view is null) return;
         var c = view.Call;
         (important, voicemail) = (c.HighImportance, c.FromVoicemail);
-        requestedId = c.RequestedStaffId ?? Guid.Empty;
+        requested = c.RequestedStaffIds;
         locationId = c.ServiceLocationId ?? Guid.Empty;
         earlier = (await Session.Store.GetCallsForContactAsync(Session.Me, c.ContactId)).Where(x => x.Id != c.Id).ToList();
     }
@@ -169,7 +168,7 @@
 
     private Task SaveChanges() => Run(async () =>
     {
-        await Session.Store.UpdateCallAsync(Session.Me, CallId, requestedId == Guid.Empty ? null : requestedId, important, voicemail,
+        await Session.Store.UpdateCallAsync(Session.Me, CallId, requested, important, voicemail,
             locationId == Guid.Empty ? null : locationId);
         editing = false;
     });

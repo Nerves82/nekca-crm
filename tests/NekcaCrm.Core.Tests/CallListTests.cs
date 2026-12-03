@@ -339,11 +339,38 @@ public class CallListTests
         Assert.Equal("2026-12-03T14:30:00Z", wire["When"]);
 
         using var item = JsonDocument.Parse("""
-            {"id":"7","fields":{"Department":["AA Fuel","AA Housing"],"Who":[{"LookupId":14,"LookupValue":"Sam Fuel","Email":"sam@example.org"}]}}
+            {"id":"7","fields":{"Department":["AA Fuel","AA Housing"],"Who":[{"LookupId":14,"LookupValue":"Sam Fuel","Email":"sam@example.org"},{"LookupId":15,"LookupValue":"Lee Sample"}]}}
             """);
         var i = GraphListClient.ParseItem(item.RootElement);
         Assert.Equal("AA Fuel", i["Department"]);
-        Assert.Equal(14.0, i["WhoLookupId"]);
+        Assert.Equal("14,15", i["WhoLookupId"]);
+
+        // several people go to a multi-person column as they are
+        var many = GraphListClient.Wire(new Dictionary<string, object?> { ["WhoLookupId"] = new[] { "13", "14" } }, c);
+        Assert.Equal(["13", "14"], (string[])many["WhoLookupId"]!);
+    }
+
+    [Fact]
+    public async Task A_call_can_be_for_several_people()
+    {
+        var s = await Make();
+        var dept = (await s.Store.GetGroupsAsync()).First(g => g.Name == "Housing");
+        var staff = await s.Store.GetStaffAsync();
+        var lee = staff.First(x => x.Name == "Lee Sample");
+        var pat = staff.First(x => x.Name != "Lee Sample" && x.Id != s.Me.Id);
+        var v = await s.Store.LogCallAsync(s.Me, new CallEntry
+        {
+            Phone = "8025550190", CallerName = "Fake Caller", DepartmentId = dept.Id, Reason = "Question", RequestedStaffIds = [lee.Id, pat.Id],
+        });
+        Assert.Equal([lee.Id, pat.Id], v.Call.RequestedStaffIds);
+        var lookups = $"{s.List.Users.First(u => u.Name == lee.Name).LookupId},{s.List.Users.First(u => u.Name == pat.Name).LookupId}";
+        Assert.Equal(lookups, s.List.Item(v.Call.ListId!.Value)["NEKCA_x0020_Staff_x0020_Caller_x0020_RequestedLookupId"]);
+
+        // both see it under "For me"
+        Assert.Contains(await s.Store.GetBoardAsync(pat, new CallFilter { ForMe = true, ClosedDays = 30 }), x => x.Call.Id == v.Call.Id);
+
+        var changed = await s.Store.UpdateCallAsync(s.Me, v.Call.Id, [pat.Id], false, false, null);
+        Assert.Equal([pat.Id], changed.Call.RequestedStaffIds);
     }
 
     [Fact]

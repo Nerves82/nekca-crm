@@ -63,7 +63,12 @@ else if (Session.CallSource is { } source)
                     <div class="reason">@c.Reason</div>
                     <div class="meta">
                         <span class="dept">@Session.GroupName(c.DepartmentId)</span>
-                        @if (c.RequestedStaffId is { } r) { <span class="for @(r == Session.Me.Id ? "me" : "")">for @(r == Session.Me.Id ? "me" : Session.ShortName(r))</span> }
+                        @if (c.RequestedStaffIds.Count > 0)
+                        {
+                            var forMe = c.RequestedStaffIds.Contains(Session.Me.Id);
+                            var others = c.RequestedStaffIds.Where(r => r != Session.Me.Id).Select(Session.ShortName).ToList();
+                            <span class="for @(forMe ? "me" : "")">for @string.Join(", ", (forMe ? new[] { "me" } : []).Concat(others))</span>
+                        }
                         @if (c.FromVoicemail) { <span class="flag">voicemail</span> }
                         @if (c.Status == CallStatus.ClosedFirstContact && !Session.ListLanes) { <span class="flag">first contact</span> }
                         @if (c.Notes.Count > 0) { <span class="flag" title="Follow-up notes">@c.Notes.Count note@(c.Notes.Count == 1 ? "" : "s")</span> }

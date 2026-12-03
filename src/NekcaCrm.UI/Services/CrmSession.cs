@@ -1,12 +1,13 @@
 using NekcaCrm.Core.Model;
 using NekcaCrm.Core.Storage;
+using NekcaCrm.Core.Rules;
 
 namespace NekcaCrm.UI.Services;
 
 public enum Screen { Calls, Contacts, Contact, EditContact, FollowUps, Settings }
 
 /// <summary>Which screen is showing and who is using the app. One per window.</summary>
-public sealed class CrmSession(ICrmStore store, TimeProvider clock)
+public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Core.Lists.ICallListSettingsStore? prefs = null)
 {
     public ICrmStore Store { get; } = store;
     public TimeProvider Clock { get; } = clock;
@@ -128,6 +129,35 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock)
     /// <summary>On a List: whether a status counts as closed (closed calls leave the board after a few days).</summary>
     public static bool IsClosedStatus(string status) =>
         NekcaCrm.Core.Lists.CallListMap.StatusFor(status) is CallStatus.ClosedFirstContact or CallStatus.ClosedFollowUp;
+
+    /// <summary>Departments picked recently on this computer, newest first (up to 5), that are still offered.</summary>
+    public IReadOnlyList<Guid> RecentDepartments => Recent.Ids(LoadPrefs()?.RecentDepartments ?? [], ActiveGroups.Select(g => g.Id));
+    /// <summary>People picked recently as "Asked for" on this computer, newest first (up to 5).</summary>
+    public IReadOnlyList<Guid> RecentStaff => Recent.Ids(LoadPrefs()?.RecentStaff ?? [], Staff.Select(s => s.Id));
+
+    /// <summary>Remembers what was picked on "Log a call", for the top of the pickers next time.</summary>
+    public void RememberPicks(Guid departmentId, IEnumerable<Guid> staffIds)
+    {
+        if (prefs is null) return;
+        try
+        {
+            var p = prefs.Load();
+            prefs.Save(p with
+            {
+                RecentDepartments = departmentId == Guid.Empty ? p.RecentDepartments : Recent.Push(p.RecentDepartments, [departmentId.ToString()]),
+                RecentStaff = Recent.Push(p.RecentStaff, staffIds.Select(s => s.ToString())),
+            });
+            cachedPrefs = null;
+        }
+        catch (IOException) { /* a preference; never worth failing a call over */ }
+    }
+
+    private NekcaCrm.Core.Lists.CallListSettings? cachedPrefs;
+    private NekcaCrm.Core.Lists.CallListSettings? LoadPrefs()
+    {
+        try { return cachedPrefs ??= prefs?.Load(); }
+        catch (IOException) { return null; }
+    }
 
     public string LocationName(Guid? id) => id is { } i ? Locations.FirstOrDefault(l => l.Id == i)?.Name ?? "" : "";
 
