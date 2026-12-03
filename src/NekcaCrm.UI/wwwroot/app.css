@@ -267,3 +267,7 @@ table.list tr.picked td { background: var(--soft); }
 .appt-when { font-weight: 600; }
 .teams-btn { flex: none; display: inline-flex; align-items: center; padding: 6px 12px; border-radius: 6px; background: #4b53bc; color: #fff; text-decoration: none; font-weight: 600; font-size: 14px; }
 .teams-btn:hover { background: #3d449c; }
+.appt-flag { padding: 0 8px; border-radius: 999px; background: #eceefb; color: #3d449c; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.appt-flag.today { background: #4b53bc; color: #fff; }
+.appt-flag.past { background: transparent; color: var(--muted); font-weight: 400; text-decoration: line-through; }
+@media (prefers-color-scheme: dark) { .appt-flag { background: #2a2d55; color: #c3c7f7; } }
