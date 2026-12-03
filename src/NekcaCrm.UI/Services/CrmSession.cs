@@ -98,14 +98,17 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock)
     }
 
     /// <summary>
-    /// On a List whose statuses couldn't be read at start (e.g. the sign-in wasn't finished yet): try again, so the board
-    /// switches to the List's lanes as soon as it can reach the List.
+    /// On a Microsoft List: read its statuses, departments, locations and people again (the store re-reads the List's
+    /// columns every minute), so choices added or removed in Lists show without a restart. Also covers a List that
+    /// couldn't be reached when the app started.
     /// </summary>
-    public async Task<bool> RetryStatusChoicesAsync()
+    public async Task RefreshListChoicesAsync()
     {
-        if (ListLanes || Store is not IListStatuses) return false;
+        if (Store is not IListStatuses) return;
         StatusChoices = await LoadStatusChoicesAsync();
-        return ListLanes;
+        Staff = await Store.GetStaffAsync();
+        Groups = await Store.GetGroupsAsync();
+        Locations = await Store.GetServiceLocationsAsync();
     }
 
     private async Task<IReadOnlyList<string>> LoadStatusChoicesAsync()

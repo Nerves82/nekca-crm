@@ -144,6 +144,29 @@ public class CallListTests
     }
 
     [Fact]
+    public async Task Choices_changed_in_Lists_show_without_a_restart()
+    {
+        var s = await Make();
+        var statuses = (IListStatuses)s.Store;
+        Assert.DoesNotContain("Waiting on Caller", await statuses.GetStatusChoicesAsync());
+        var i = s.List.Columns.FindIndex(c => c.DisplayName == "Call Status");
+        s.List.Columns[i] = s.List.Columns[i] with { Choices = [.. FakeListClient.StatusChoices, "Waiting on Caller"] };
+        var j = s.List.Columns.FindIndex(c => c.DisplayName == "Service Location");
+        s.List.Columns[j] = s.List.Columns[j] with { Choices = ["North", "South", "IP/ Canaan", "Online"] };
+
+        // within a minute the board uses the choices it has
+        Assert.DoesNotContain("Waiting on Caller", await statuses.GetStatusChoicesAsync());
+        s.Clock.Now = Now + ListCallStore.ChoicesRefreshAfter + TimeSpan.FromSeconds(1);
+        Assert.Contains("Waiting on Caller", await statuses.GetStatusChoicesAsync());
+        Assert.Contains(await s.Store.GetServiceLocationsAsync(), l => l.Name == "Online");
+
+        // if the List can't be reached, the choices it had stay
+        s.List.FailWith = "offline";
+        s.Clock.Now += ListCallStore.ChoicesRefreshAfter + TimeSpan.FromSeconds(1);
+        Assert.Contains("Waiting on Caller", await statuses.GetStatusChoicesAsync());
+    }
+
+    [Fact]
     public async Task Changes_made_in_Lists_show_after_a_refresh()
     {
         var s = await Make();

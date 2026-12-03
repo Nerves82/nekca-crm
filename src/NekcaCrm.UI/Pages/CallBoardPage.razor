@@ -2,6 +2,7 @@
 @implements IAsyncDisposable
 @inject CrmSession Session
 @inject IJSRuntime JS
+@inject IServiceProvider Services
 
 <div class="board-toolbar">
     <button class="primary log-btn" accesskey="n" title="Log a call (Alt+N)" @onclick="OpenLogger">+ Log a call</button>
@@ -41,7 +42,17 @@ else if (Session.CallSource is { } source)
     {
         var cards = CallRules.Order(lane.Closed ? CallLane.Closed : CallLane.AttentionNeeded, calls.Where(v => lane.Holds(v.Call))).ToList();
         <section class="lane @(lane.Closed ? "closed" : "")" aria-label="@lane.Title" data-lane="@lane.Key">
-            <header><span>@lane.Title</span><span class="count">@cards.Count</span></header>
+            <header>
+                <span>@lane.Title</span>
+                <span class="lane-tools">
+                    @if (Lanes.Count > 1)
+                    {
+                        <button class="lane-move" title="Move this lane left" aria-label="Move @lane.Title left" disabled="@(Lanes[0].Key == lane.Key)" @onclick="() => MoveLane(lane.Key, -1)">‹</button>
+                        <button class="lane-move" title="Move this lane right" aria-label="Move @lane.Title right" disabled="@(Lanes[^1].Key == lane.Key)" @onclick="() => MoveLane(lane.Key, 1)">›</button>
+                    }
+                    <span class="count">@cards.Count</span>
+                </span>
+            </header>
             @foreach (var v in cards)
             {
                 var c = v.Call;
@@ -107,10 +118,34 @@ else if (Session.CallSource is { } source)
     /// On a Microsoft List the lanes are the List's own statuses, in its order and wording, one to one. Otherwise they're
     /// the app's lanes the admin chose to show (Settings).
     /// </summary>
-    private List<BoardLane> Lanes => Session.ListLanes
-        ? Session.StatusChoices.Select(s => new BoardLane(s, s, CrmSession.IsClosedStatus(s), c => Session.LaneFor(c) == s)).ToList()
-        : Enum.GetValues<CallLane>().Where(Session.Board.Shows)
-            .Select(l => new BoardLane(l.ToString(), CallRules.Text(l), l == CallLane.Closed, c => CallRules.Lane(c.Status, Session.Board) == l)).ToList();
+    private List<BoardLane> Lanes
+    {
+        get
+        {
+            var lanes = Session.ListLanes
+                ? Session.StatusChoices.Select(s => new BoardLane(s, s, CrmSession.IsClosedStatus(s), c => Session.LaneFor(c) == s)).ToList()
+                : Enum.GetValues<CallLane>().Where(Session.Board.Shows)
+                    .Select(l => new BoardLane(l.ToString(), CallRules.Text(l), l == CallLane.Closed, c => CallRules.Lane(c.Status, Session.Board) == l)).ToList();
+            var order = LaneOrder.Apply(lanes.Select(l => l.Key).ToList(), SavedOrder);
+            return order.Select(k => lanes.First(l => l.Key == k)).ToList();
+        }
+    }
+
+    /// <summary>Lane order is kept per computer, with the call log source settings (nothing secret in either).</summary>
+    private ICallListSettingsStore? LaneStore => Services.GetService(typeof(ICallListSettingsStore)) as ICallListSettingsStore;
+    private IReadOnlyList<string>? savedOrder;
+    private IReadOnlyList<string>? SavedOrder => savedOrder ??= LaneStore?.Load() is { } s ? (Session.ListLanes ? s.LaneOrder : s.AppLaneOrder) : null;
+
+    private void MoveLane(string key, int by)
+    {
+        var order = LaneOrder.Move(Lanes.Select(l => l.Key).ToList(), key, by);
+        savedOrder = order;
+        if (LaneStore is { } store)
+        {
+            var s = store.Load();
+            store.Save(Session.ListLanes ? s with { LaneOrder = order } : s with { AppLaneOrder = order });
+        }
+    }
     private Guid? openId;
     private bool loggerOpen;
     private string? message;
@@ -155,7 +190,7 @@ else if (Session.CallSource is { } source)
     {
         try
         {
-            await Session.RetryStatusChoicesAsync();
+            await Session.RefreshListChoicesAsync();
             calls = await Session.Store.GetBoardAsync(Session.Me, Session.CallFilter with { ClosedDays = Session.Board.ClosedDays });
             forMeCount = (await Session.Store.GetBoardAsync(Session.Me, new CallFilter { ForMe = true, ClosedDays = 0 }))
                 .Count(v => !v.Call.IsClosed);
