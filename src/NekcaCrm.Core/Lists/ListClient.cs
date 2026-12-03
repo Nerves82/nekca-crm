@@ -34,6 +34,11 @@ public interface IListClient
     Task<IReadOnlyList<ListColumn>> GetColumnsAsync(CancellationToken ct = default);
     /// <summary>The first call returns every row (Reset); later calls return what changed since the previous call.</summary>
     Task<ListChanges> GetChangesAsync(CancellationToken ct = default);
+    /// <summary>
+    /// Just the rows created since <paramref name="since"/>, for a quick first look (the full read follows in the
+    /// background). Null when the List can't answer that quickly; then everything is read first.
+    /// </summary>
+    Task<IReadOnlyList<ListItem>?> GetRecentAsync(DateTimeOffset since, CancellationToken ct = default);
     Task<ListItem> CreateItemAsync(IReadOnlyDictionary<string, object?> fields, CancellationToken ct = default);
     Task<ListItem> UpdateItemAsync(int id, IReadOnlyDictionary<string, object?> fields, CancellationToken ct = default);
     Task DeleteItemAsync(int id, CancellationToken ct = default);

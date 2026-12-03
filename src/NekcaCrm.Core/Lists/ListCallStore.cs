@@ -70,11 +70,38 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
         }
     }
 
+    /// <summary>
+    /// Reading a long phone log takes a while, so the first read asks only for the last month's rows (the board shows
+    /// those at once) and reads the rest in the background. True while that's still going.
+    /// </summary>
+    public bool LoadingHistory => history is { IsCompleted: false };
+    private Task? history;
+    private bool triedRecent;
+
     /// <summary>Fetches what changed in the List if our copy is older than <see cref="RefreshAfter"/>.</summary>
     private async Task<CallListMap> SyncAsync(bool force = false)
     {
         var m = await MapAsync();
+        // the background read brings everything (and starts the change feed); until then, what we have is current
+        if (LoadingHistory) return m;
         if (!force && Now - lastSync < RefreshAfter) return m;
+        if (items.Count == 0 && !triedRecent)
+        {
+            triedRecent = true;
+            IReadOnlyList<ListItem>? recent = null;
+            Syncing = true;
+            try { recent = await list.GetRecentAsync(Now.AddDays(-(CallRules.HistoryDays + 1))); }
+            catch (ListException) { /* read everything below instead */ }
+            finally { Syncing = false; }
+            if (recent is not null)
+            {
+                foreach (var i in recent) items[i.Id] = i;
+                lastSync = Now;
+                Problem = null;
+                history = Task.Run(LoadHistoryAsync);
+                return m;
+            }
+        }
         Syncing = true;
         try
         {
@@ -94,6 +121,29 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
         finally { Syncing = false; }
         return m;
     }
+
+    /// <summary>The whole List, read after the quick first look; rows saved here meanwhile are kept if they're newer.</summary>
+    private async Task LoadHistoryAsync()
+    {
+        ListChanges all;
+        try { all = await list.GetChangesAsync(); }
+        catch (ListException ex) { Problem = ex.Message; return; } // the next refresh reads everything the usual way
+        await gate.WaitAsync();
+        try
+        {
+            var fresh = all.Changed.ToDictionary(i => i.Id);
+            foreach (var (id, mine) in items)
+                if (!fresh.TryGetValue(id, out var theirs) || mine.Modified > theirs.Modified) fresh[id] = mine;
+            items.Clear();
+            foreach (var (id, i) in fresh) items[id] = i;
+            lastSync = Now;
+            Problem = null;
+        }
+        finally { gate.Release(); }
+    }
+
+    /// <summary>Tests: wait for the background read of older rows.</summary>
+    public Task HistoryLoaded => history ?? Task.CompletedTask;
 
     private async Task<T> Locked<T>(Func<Task<T>> work)
     {

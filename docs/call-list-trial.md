@@ -103,3 +103,10 @@ notes, and keeps it when notes are added; setting or removing the appointment ch
 the field in Lists should leave the line as it is (or delete it to remove the appointment).
 "Create in Teams" opens a new Teams meeting filled in from the appointment and the call (msteams: link); nothing is
 sent until it's saved in Teams.
+
+## Faster start (Dec 3)
+
+On start the app first asks the List only for rows created in the last month (`$filter=fields/Created ge …`), shows
+them, and reads the whole List in the background ("Last month loaded · getting older calls…" in the top bar). SharePoint
+answers that filter for Lists under 5,000 rows, or for bigger ones when **Created** is indexed (List settings >
+Indexed columns > Create a new index > Created). If it can't, the app reads everything first, as before.

@@ -27,6 +27,8 @@ public interface ISignedInStore
     DateTimeOffset? LastSynced { get; }
     /// <summary>True while the calls are being read from their source.</summary>
     bool Syncing { get; }
+    /// <summary>The last month is showing; older calls are still being read in the background.</summary>
+    bool LoadingHistory { get; }
     /// <summary>Reads the calls (and the source's choices and people) again now.</summary>
     Task RefreshAsync();
 }

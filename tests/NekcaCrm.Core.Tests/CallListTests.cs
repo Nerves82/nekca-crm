@@ -41,9 +41,47 @@ public class CallListTests
     }
 
     [Fact]
+    public async Task The_first_look_reads_only_the_last_month_and_the_rest_follows()
+    {
+        var hold = new TaskCompletionSource();
+        var s = await Make(change: l => { l.WithOldRows(Now); l.HoldFullRead = hold; });
+        var first = await s.Store.GetBoardAsync(s.Me, new CallFilter { ClosedDays = 36500 });
+        Assert.Equal(1, s.List.RecentRequests);
+        Assert.NotEmpty(first);
+        Assert.DoesNotContain(first, v => v.Call.Reason.StartsWith("Old test call"));
+        Assert.True(s.Store.LoadingHistory);
+
+        // logging a call while the rest is still loading works, and survives the merge
+        var logged = await s.Store.LogCallAsync(s.Me, new CallEntry
+        {
+            Phone = "(802) 555-0177", CallerName = "Quick Testcaller", DepartmentId = s.Data.Groups.First(g => g.Name == "Fuel").Id,
+            Reason = "Needs a call back", StatusLabel = "Attention Needed",
+        });
+
+        hold.SetResult();
+        await s.Store.HistoryLoaded;
+        Assert.False(s.Store.LoadingHistory);
+        var all = await s.Store.GetBoardAsync(s.Me, new CallFilter { ClosedDays = 36500 });
+        Assert.Equal(4, all.Count(v => v.Call.Reason.StartsWith("Old test call")));
+        Assert.Contains(all, v => v.Call.Id == logged.Call.Id);
+        Assert.Equal(s.List.All.Count, all.Count);
+    }
+
+    [Fact]
+    public async Task A_big_list_that_cant_filter_reads_everything_first()
+    {
+        var s = await Make(change: l => { l.WithOldRows(Now); l.CanFilterRecent = false; });
+        var all = await s.Store.GetBoardAsync(s.Me, new CallFilter { ClosedDays = 36500 });
+        Assert.Equal(s.List.All.Count, all.Count);
+        Assert.False(s.Store.LoadingHistory);
+    }
+
+    [Fact]
     public async Task Old_rows_keep_their_own_department_and_stay_out_of_the_month_window()
     {
         var s = await Make(change: l => l.WithOldRows(Now));
+        await s.Store.GetBoardAsync(s.Me, new CallFilter());
+        await s.Store.HistoryLoaded; // older rows arrive after the quick first look
         var all = await s.Store.GetBoardAsync(s.Me, new CallFilter { ClosedDays = 36500 });
         var groups = await s.Store.GetGroupsAsync();
         // a department that's no longer a choice shows as the List has it (retired, so it isn't offered for new calls)
