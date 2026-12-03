@@ -13,8 +13,20 @@ public sealed record CallListSettings
     public string SiteUrl { get; init; } = "";
     /// <summary>The List's name as shown in Lists.</summary>
     public string ListName { get; init; } = "Phone Log TEST";
-    /// <summary>The Entra app registration's Application (client) ID.</summary>
+    /// <summary>
+    /// True: sign in through NEKCA's own Entra app registration (<see cref="ClientId"/>, made by IT). False (the default):
+    /// sign in through Microsoft's own "Microsoft Graph Command Line Tools" app, which needs no app registration but only
+    /// works if the organization lets people approve Sites.ReadWrite.All for themselves.
+    /// </summary>
+    public bool UseOwnApp { get; init; }
+    /// <summary>The Entra app registration's Application (client) ID (only with <see cref="UseOwnApp"/>).</summary>
     public string ClientId { get; init; } = "";
+
+    /// <summary>Microsoft's public "Microsoft Graph Command Line Tools" app (what Graph PowerShell signs in with).</summary>
+    public const string MicrosoftGraphToolsClientId = "14d82eec-204b-4c2f-b7e8-296a70dab67e";
+
+    /// <summary>The app the Microsoft sign-in is done through.</summary>
+    public string SignInClientId => UseOwnApp ? ClientId.Trim() : MicrosoftGraphToolsClientId;
     /// <summary>Directory (tenant) ID, or "organizations" for any work account.</summary>
     public string TenantId { get; init; } = "organizations";
     /// <summary>The SharePoint permission the app registration was given: Sites.Selected (narrowest) or Sites.ReadWrite.All.</summary>
@@ -24,9 +36,9 @@ public sealed record CallListSettings
 
     public static readonly string[] Permissions = ["Sites.Selected", "Sites.ReadWrite.All"];
 
-    /// <summary>Microsoft Graph scopes to sign in for.</summary>
+    /// <summary>Microsoft Graph scopes to sign in for. Without NEKCA's own app there's no site grant, so Sites.Selected can't work.</summary>
     public IReadOnlyList<string> Scopes =>
-        ["https://graph.microsoft.com/User.Read", "https://graph.microsoft.com/" + (Permissions.Contains(SitesPermission) ? SitesPermission : "Sites.Selected")];
+        ["https://graph.microsoft.com/User.Read", "https://graph.microsoft.com/" + (!UseOwnApp ? "Sites.ReadWrite.All" : Permissions.Contains(SitesPermission) ? SitesPermission : "Sites.Selected")];
 
     /// <summary>"https://x.sharepoint.com/sites/A/" → ("x.sharepoint.com", "/sites/A"); null if it isn't a SharePoint site address.</summary>
     public (string Host, string Path)? Site()
@@ -48,8 +60,27 @@ public sealed record CallListSettings
         if (SiteUrl.Contains("/:l:/") || SiteUrl.Contains("/:x:/")) yield return "That's a sharing link. Enter the site address instead: open the List and copy the part up to /Lists/, like https://yourorg.sharepoint.com/sites/FrontDesk.";
         else if (Site() is null) yield return "Enter the SharePoint site address, like https://yourorg.sharepoint.com/sites/FrontDesk.";
         if (string.IsNullOrWhiteSpace(ListName)) yield return "Enter the List's name.";
-        if (!Guid.TryParse(ClientId, out _)) yield return "Enter the app registration's Application (client) ID (a GUID).";
+        if (UseOwnApp && !Guid.TryParse(ClientId, out _)) yield return "Enter the app registration's Application (client) ID (a GUID).";
         if (TenantId != "organizations" && !Guid.TryParse(TenantId, out _)) yield return "The tenant ID must be a GUID (or leave it as \"organizations\").";
+    }
+
+    /// <summary>A failed Microsoft sign-in, in plain words (Entra puts an AADSTS code in its messages).</summary>
+    public static string SignInProblem(Exception ex)
+    {
+        var text = "";
+        for (var e = ex; e is not null; e = e.InnerException) text += " " + e.Message;
+        bool Has(params string[] codes) => codes.Any(c => text.Contains(c, StringComparison.OrdinalIgnoreCase));
+        if (Has("AADSTS65001", "AADSTS90094", "AADSTS90095", "AADSTS900941", "admin approval", "need admin approval"))
+            return "NEKCA's Microsoft settings need an administrator to approve this sign-in, so it can't be done without IT. Keep the call log on the app's own data for now.";
+        if (Has("AADSTS53003", "AADSTS53000", "AADSTS50105", "AADSTS530"))
+            return "NEKCA's sign-in rules blocked this sign-in (for example, only certain apps or devices are allowed). It needs IT to allow it.";
+        if (Has("AADSTS700016", "AADSTS7000215", "AADSTS50011"))
+            return "Microsoft doesn't recognise the app ID or its redirect address. Check the Application (client) ID, and that IT added http://localhost as a mobile and desktop redirect.";
+        if (Has("AADSTS50020", "AADSTS90072", "AADSTS50034"))
+            return "That account isn't in the NEKCA directory. Sign in with your NEKCA work account.";
+        if (Has("canceled", "cancelled", "AADSTS50058", "AADSTS65004"))
+            return "The Microsoft sign-in was closed before it finished. Press Test connection again and finish the sign-in.";
+        return "Microsoft sign-in didn't finish, so the List can't be reached. Try again, or check the app ID in Settings.";
     }
 
     public bool IsAdmin(string? email) =>

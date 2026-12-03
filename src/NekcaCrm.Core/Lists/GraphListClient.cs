@@ -240,7 +240,7 @@ public sealed class GraphListClient(HttpClient http, CallListSettings settings, 
         string token;
         try { token = await getToken(ct); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex) { throw new ListException("Microsoft sign-in didn't finish, so the List can't be reached. Try again, or check the app ID in Settings.", ex); }
+        catch (Exception ex) { throw new ListException(CallListSettings.SignInProblem(ex), ex); }
 
         for (var attempt = 1; ; attempt++)
         {

@@ -15,13 +15,25 @@
         <label class="check"><input type="checkbox" @bind="form.UseList" /> Use a Microsoft List for the call log</label>
         <label>SharePoint site address <input @bind="form.SiteUrl" placeholder="https://yourorg.sharepoint.com/sites/FrontDesk" /></label>
         <label>List name <input @bind="form.ListName" placeholder="Phone Log TEST" /></label>
-        <label>App registration: Application (client) ID <input @bind="form.ClientId" placeholder="00000000-0000-0000-0000-000000000000" /></label>
+        <fieldset class="choice">
+            <legend>Sign in through</legend>
+            <label class="check"><input type="radio" name="signin" checked="@(!form.UseOwnApp)" @onchange="() => form.UseOwnApp = false" />
+                Microsoft's own sign-in app (no IT setup)</label>
+            <p class="note">Uses Microsoft's "Microsoft Graph Command Line Tools" app. The first sign-in asks you to allow it to read and
+                write the SharePoint sites you can already open. If NEKCA only lets administrators approve that, Test connection says so.</p>
+            <label class="check"><input type="radio" name="signin" checked="@form.UseOwnApp" @onchange="() => form.UseOwnApp = true" />
+                NEKCA's own app registration (made by IT)</label>
+        </fieldset>
+        @if (form.UseOwnApp)
+        {
+            <label>App registration: Application (client) ID <input @bind="form.ClientId" placeholder="00000000-0000-0000-0000-000000000000" /></label>
+            <label>SharePoint permission the app was given
+                <select @bind="form.SitesPermission">
+                    @foreach (var p in CallListSettings.Permissions) { <option value="@p">@p</option> }
+                </select>
+            </label>
+        }
         <label>Directory (tenant) ID <input @bind="form.TenantId" placeholder="organizations" /></label>
-        <label>SharePoint permission the app was given
-            <select @bind="form.SitesPermission">
-                @foreach (var p in CallListSettings.Permissions) { <option value="@p">@p</option> }
-            </select>
-        </label>
         <label>Who may change Settings (emails, comma separated; empty: everyone)
             <input @bind="form.Admins" placeholder="you@yourorg.org" />
         </label>
@@ -53,12 +65,12 @@
 @code {
     private sealed class Form
     {
-        public bool UseList;
+        public bool UseList, UseOwnApp;
         public string SiteUrl = "", ListName = "", ClientId = "", TenantId = "", SitesPermission = "", Admins = "";
 
         public CallListSettings ToSettings() => new()
         {
-            UseList = UseList, SiteUrl = SiteUrl.Trim(), ListName = ListName.Trim(), ClientId = ClientId.Trim(),
+            UseList = UseList, UseOwnApp = UseOwnApp, SiteUrl = SiteUrl.Trim(), ListName = ListName.Trim(), ClientId = ClientId.Trim(),
             TenantId = string.IsNullOrWhiteSpace(TenantId) ? "organizations" : TenantId.Trim(), SitesPermission = SitesPermission,
             AdminEmails = Admins.Split(',', ';', ' ').Select(a => a.Trim()).Where(a => a.Contains('@')).ToList(),
         };
@@ -77,7 +89,7 @@
         var s = store.Load();
         form = new Form
         {
-            UseList = s.UseList, SiteUrl = s.SiteUrl, ListName = s.ListName, ClientId = s.ClientId, TenantId = s.TenantId,
+            UseList = s.UseList, UseOwnApp = s.UseOwnApp, SiteUrl = s.SiteUrl, ListName = s.ListName, ClientId = s.ClientId, TenantId = s.TenantId,
             SitesPermission = s.SitesPermission, Admins = string.Join(", ", s.AdminEmails),
         };
     }

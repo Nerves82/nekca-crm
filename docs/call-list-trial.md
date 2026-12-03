@@ -18,7 +18,18 @@ The **site address** is the part of the List's address before `/Lists/`, for exa
 `https://yourorg.sharepoint.com/sites/FrontDesk` or, for a OneDrive, `https://yourorg-my.sharepoint.com/personal/your_name_yourorg_org`.
 A sharing link (`.../:l:/g/...`) is not a site address.
 
-## 2. Register the app in Entra (once)
+## 2. Choose how people sign in
+
+**Microsoft's own sign-in app (no IT setup).** The default. NEKCA CRM signs in through Microsoft's "Microsoft Graph
+Command Line Tools" app (the one Graph PowerShell uses), asking for delegated **Sites.ReadWrite.All**: read and write the
+SharePoint sites the person can already open, nothing more. The first sign-in shows a Microsoft consent page. This only
+works if NEKCA lets people approve that permission for themselves; if it doesn't, Test connection says an administrator
+must approve it, and the trial waits for IT. It's a stopgap: NEKCA's own app registration (below) is the better long-term
+setup, because IT can see and limit it to one site.
+
+**NEKCA's own app registration (made by IT).** Follow the rest of this section, then pick that option in Settings.
+
+### Register the app in Entra (once)
 
 1. https://entra.microsoft.com > **Applications > App registrations > New registration**.
    - Name: **NEKCA CRM**

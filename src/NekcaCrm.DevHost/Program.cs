@@ -33,7 +33,6 @@ sealed class PreviewListSettings(FakeCrmData data, bool useList) : ICallListSett
     private CallListSettings settings = new()
     {
         UseList = useList, SiteUrl = "https://example.sharepoint.com/sites/FrontDesk", ListName = "Phone Log TEST",
-        ClientId = "00000000-0000-0000-0000-000000000001",
     };
 
     public CallListSettings Load() => settings;
