@@ -51,6 +51,7 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Cor
     public event Action? Changed;
 
     public DateTimeOffset Now => Clock.GetLocalNow();
+    public TimeZoneInfo TimeZone => Clock.LocalTimeZone;
     public DateOnly Today => DateOnly.FromDateTime(Now.DateTime);
 
     public async Task InitializeAsync()

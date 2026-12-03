@@ -256,3 +256,14 @@ table.list tr.picked td { background: var(--soft); }
 .choose-mine .dept-pills { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 100%; }
 .choose-mine .dept { font-size: 14px; padding: 4px 12px; cursor: pointer; opacity: .55; }
 .choose-mine .dept.picked { opacity: 1; font-weight: 600; box-shadow: 0 0 0 2px currentColor inset; }
+.appt-picker { border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: grid; gap: 8px; }
+.appt-row { display: grid; gap: 4px; }
+.appt-row .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.appt-row .chips input { width: auto; flex: 0 1 150px; padding: 3px 8px; font-size: 13px; }
+.pick { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 3px 10px; font-size: 13px; cursor: pointer; color: var(--fg); }
+.pick.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+@media (prefers-color-scheme: dark) { .pick.on { color: #10160f; } }
+.appt-card { border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 8px 10px; }
+.appt-when { font-weight: 600; }
+.teams-btn { flex: none; display: inline-flex; align-items: center; padding: 6px 12px; border-radius: 6px; background: #4b53bc; color: #fff; text-decoration: none; font-weight: 600; font-size: 14px; }
+.teams-btn:hover { background: #3d449c; }

@@ -1,0 +1,117 @@
+@* Make an appointment in a few clicks: a day, a time, a length, where, and who. *@
+@inject CrmSession Session
+
+<div class="appt-picker">
+    <div class="appt-row">
+        <span class="field-label">Day</span>
+        <div class="chips">
+            @foreach (var d in Days())
+            {
+                <button type="button" class="pick @(day == d ? "on" : "")" @onclick="() => day = d">@DayLabel(d)</button>
+            }
+            <input type="date" aria-label="Another day" value="@day.ToString("yyyy-MM-dd")" @onchange="SetDay" />
+        </div>
+    </div>
+    <div class="appt-row">
+        <span class="field-label">Time</span>
+        <div class="chips">
+            @foreach (var t in Times)
+            {
+                <button type="button" class="pick @(time == t ? "on" : "")" @onclick="() => time = t">@DateTime.Today.Add(t).ToString("h:mm tt")</button>
+            }
+            <input type="time" aria-label="Another time" step="300" value="@DateTime.Today.Add(time).ToString("HH:mm")" @onchange="SetTime" />
+        </div>
+    </div>
+    <div class="appt-row">
+        <span class="field-label">Length</span>
+        <div class="chips">
+            @foreach (var m in Lengths)
+            {
+                <button type="button" class="pick @(minutes == m ? "on" : "")" @onclick="() => minutes = m">@LengthLabel(m)</button>
+            }
+        </div>
+    </div>
+    <div class="appt-row">
+        <span class="field-label">Where</span>
+        <div class="chips">
+            @foreach (var w in Places())
+            {
+                <button type="button" class="pick @(where == w ? "on" : "")" @onclick="() => where = w">@w</button>
+            }
+            <input aria-label="Somewhere else" placeholder="Somewhere else…" @bind="where" @bind:event="oninput" maxlength="60" />
+        </div>
+    </div>
+    <div class="appt-row">
+        <span class="field-label">With</span>
+        <PeoplePicker @bind-Selected="with" DepartmentId="DepartmentId" />
+    </div>
+    <div class="row actions">
+        <button class="primary" @onclick="Save">Save appointment · @DayLabel(day) @DateTime.Today.Add(time).ToString("h:mm tt")</button>
+        <button @onclick="Cancel">Cancel</button>
+    </div>
+</div>
+
+@code {
+    [Parameter] public Appointment? Initial { get; set; }
+    [Parameter] public IReadOnlyList<Guid> DefaultWith { get; set; } = [];
+    [Parameter] public Guid? DepartmentId { get; set; }
+    [Parameter] public EventCallback<Appointment> OnSave { get; set; }
+    [Parameter] public EventCallback Cancel { get; set; }
+
+    private static readonly TimeSpan[] Times = [new(9, 0, 0), new(10, 0, 0), new(11, 0, 0), new(13, 0, 0), new(14, 0, 0), new(15, 0, 0), new(16, 0, 0)];
+    private static readonly int[] Lengths = [15, 30, 45, 60, 90, 120];
+
+    private DateTime day;
+    private TimeSpan time;
+    private int minutes = 30;
+    private string where = "";
+    private IReadOnlyList<Guid> with = [];
+
+    protected override void OnInitialized()
+    {
+        var today = Session.Now.Date;
+        if (Initial is { } a)
+        {
+            (day, time, minutes, where) = (a.Start.Date, a.Start.TimeOfDay, a.Minutes, a.Where);
+            with = a.People.Select(n => Session.Staff.FirstOrDefault(s => string.Equals(s.Name, n, StringComparison.OrdinalIgnoreCase))?.Id)
+                .OfType<Guid>().ToList();
+        }
+        else
+        {
+            // next working day at 10:00, with whoever the call was for (or me)
+            day = Days().Skip(1).First();
+            time = new TimeSpan(10, 0, 0);
+            with = DefaultWith.Count > 0 ? DefaultWith : [Session.Me.Id];
+        }
+    }
+
+    /// <summary>Today, then the next five working days.</summary>
+    private IEnumerable<DateTime> Days()
+    {
+        var d = Session.Now.Date;
+        yield return d;
+        for (var n = 0; n < 5;)
+        {
+            d = d.AddDays(1);
+            if (d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) continue;
+            n++;
+            yield return d;
+        }
+    }
+
+    private string DayLabel(DateTime d)
+    {
+        var today = Session.Now.Date;
+        return d == today ? "Today" : d == today.AddDays(1) ? "Tomorrow" : d.ToString(d < today.AddDays(7) ? "ddd d" : "ddd MMM d");
+    }
+
+    private static string LengthLabel(int m) => m < 60 ? $"{m} min" : m % 60 == 0 ? $"{m / 60} hr" : $"{m / 60.0:0.#} hr";
+
+    private IEnumerable<string> Places() =>
+        Session.Locations.Where(l => !l.Retired).Select(l => l.Name).Concat(["By phone", "Teams"]).Distinct();
+
+    private void SetDay(ChangeEventArgs e) { if (DateTime.TryParse(e.Value as string, out var d)) day = d.Date; }
+    private void SetTime(ChangeEventArgs e) { if (TimeSpan.TryParse(e.Value as string, out var t)) time = t; }
+
+    private Task Save() => OnSave.InvokeAsync(new Appointment(day.Add(time), minutes, where.Trim(), with.Select(Session.StaffName).ToList()));
+}

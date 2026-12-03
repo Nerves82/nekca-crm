@@ -90,3 +90,16 @@ Department, Name of Caller, Caller Phone Number, Reason for Call, Call Status. T
 - Alerts to the staff member the caller asked for (the Power Automate flow keeps running meanwhile).
 - Calls on a contact's timeline (List mode shows them on the board and in the call panel only).
 - Settings are per computer; a team-wide setting can come with the rollout.
+
+## Appointments (Dec 3)
+
+The List has no date column for appointments, so the app keeps one per call as a single line at the top of
+**Additional Follow Up**, for example:
+
+    [APPT 2026-12-05 10:00 60m | North | with Lee Sample, Pat Example]
+
+The time is local (Vermont) wall-clock time. The app reads that line as the call's appointment and leaves it out of the
+notes, and keeps it when notes are added; setting or removing the appointment changes only that line. People editing
+the field in Lists should leave the line as it is (or delete it to remove the appointment).
+"Create in Teams" opens a new Teams meeting filled in from the appointment and the call (msteams: link); nothing is
+sent until it's saved in Teams.

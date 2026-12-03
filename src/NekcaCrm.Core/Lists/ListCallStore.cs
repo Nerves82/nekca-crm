@@ -292,6 +292,13 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
             return await SaveAsync(me, itemId, m.DetailFields(requestedStaffIds, highImportance, fromVoicemail, serviceLocationId));
         });
 
+    public Task<CallView> SetAppointmentAsync(StaffMember me, Guid callId, Appointment? appointment) => Locked(async () =>
+    {
+        if (appointment is { Minutes: <= 0 }) throw new CrmException("An appointment needs a length.");
+        var (m, _, itemId) = await RequireAsync(me, callId);
+        return await SaveAsync(me, itemId, m.AppointmentFields(items[itemId], appointment));
+    });
+
     // ---------- lists that come from the List's choices and people ----------
 
     public async Task<IReadOnlyList<StaffMember>> GetStaffAsync()

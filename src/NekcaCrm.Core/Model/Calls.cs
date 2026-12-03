@@ -73,6 +73,9 @@ public sealed record Call
     public DateTimeOffset? ClosedAt { get; init; }
     public Guid? ClosedBy { get; init; }
 
+    /// <summary>An appointment made from this call, if any.</summary>
+    public Appointment? Appointment { get; init; }
+
     public bool IsClosed => Status is CallStatus.ClosedFirstContact or CallStatus.ClosedFollowUp;
 }
 
