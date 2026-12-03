@@ -1,4 +1,5 @@
-@* "Asked for": any number of people, shown as chips; the list offers recent picks first, then the department's staff. *@
+@* "Asked for": any number of people as pills. "+ Add person" opens a searchable list (recent picks first); nothing is
+   added until someone is clicked (or Enter picks the first match). *@
 @inject CrmSession Session
 
 <div class="people-picker">
@@ -6,44 +7,76 @@
     {
         <span class="person-chip">@Session.StaffName(id)<button type="button" class="link" aria-label="Remove @Session.StaffName(id)" @onclick="() => Remove(id)">×</button></span>
     }
-    <select @key="resetKey" aria-label="@Label" @onchange="Add">
-        <option value="" selected>@(Selected.Count == 0 ? "Nobody in particular" : "Add another person…")</option>
-        @{
-            var left = Session.Staff.Where(s => !Selected.Contains(s.Id)).ToList();
-            var recent = Session.RecentStaff.Select(id => left.FirstOrDefault(s => s.Id == id)).OfType<StaffMember>().ToList();
-            var inDept = DepartmentId is { } d && d != Guid.Empty ? left.Where(s => s.GroupIds.Contains(d)).ToList() : [];
-        }
-        @if (recent.Count > 0)
-        {
-            <optgroup label="Recent">
-                @foreach (var s in recent) { <option value="@s.Id">@s.Name</option> }
-            </optgroup>
-        }
-        @if (inDept.Count > 0)
-        {
-            <optgroup label="@($"In {Session.GroupName(DepartmentId!.Value)}")">
-                @foreach (var s in inDept) { <option value="@s.Id">@s.Name</option> }
-            </optgroup>
-        }
-        <optgroup label="Everyone">
-            @foreach (var s in left.Except(inDept).OrderBy(s => s.Name)) { <option value="@s.Id">@s.Name</option> }
-        </optgroup>
-    </select>
+    @if (Selected.Count == 0 && !open) { <span class="note none">Nobody in particular</span> }
+    <button type="button" class="add-person" aria-expanded="@open" @onclick="Toggle">+ Add person</button>
+
+    @if (open)
+    {
+        <div class="person-popover" role="dialog" aria-label="Add a person">
+            <input @ref="searchBox" placeholder="Type a name…" aria-label="Search people" autocomplete="off"
+                   @bind="search" @bind:event="oninput" @onkeydown="OnKey" />
+            @{ var groups = Groups().ToList(); }
+            @if (groups.Sum(g => g.People.Count) == 0) { <p class="note">Nobody matches "@search".</p> }
+            <div class="person-list">
+                @foreach (var (title, people) in groups.Where(g => g.People.Count > 0))
+                {
+                    <div class="group-title">@title</div>
+                    @foreach (var s in people)
+                    {
+                        <button type="button" class="person-option" @onclick="() => Add(s.Id)">@s.Name</button>
+                    }
+                }
+            </div>
+        </div>
+    }
 </div>
 
 @code {
     [Parameter] public IReadOnlyList<Guid> Selected { get; set; } = [];
     [Parameter] public EventCallback<IReadOnlyList<Guid>> SelectedChanged { get; set; }
     [Parameter] public Guid? DepartmentId { get; set; }
-    [Parameter] public string Label { get; set; } = "Asked for";
 
-    /// <summary>A new key redraws the list so it goes back to "Add another person…" after each pick.</summary>
-    private int resetKey;
+    private bool open, focus;
+    private string search = "";
+    private ElementReference searchBox;
 
-    private Task Add(ChangeEventArgs e)
+    /// <summary>Recent picks, then the department's staff, then everyone else; each person once, filtered by the search.</summary>
+    private IEnumerable<(string Title, List<StaffMember> People)> Groups()
     {
-        resetKey++;
-        return Guid.TryParse(e.Value as string, out var id) && !Selected.Contains(id) ? SelectedChanged.InvokeAsync([.. Selected, id]) : Task.CompletedTask;
+        var left = Session.Staff.Where(s => !Selected.Contains(s.Id)
+            && (search.Trim().Length == 0 || s.Name.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase))).ToList();
+        var recent = Session.RecentStaff.Select(id => left.FirstOrDefault(s => s.Id == id)).OfType<StaffMember>().ToList();
+        var inDept = DepartmentId is { } d && d != Guid.Empty ? left.Where(s => s.GroupIds.Contains(d)).Except(recent).OrderBy(s => s.Name).ToList() : [];
+        yield return ("Recent", recent);
+        if (DepartmentId is { } dept && dept != Guid.Empty) yield return ($"In {Session.GroupName(dept)}", inDept);
+        yield return ("Everyone", left.Except(recent).Except(inDept).OrderBy(s => s.Name).ToList());
+    }
+
+    private void Toggle()
+    {
+        open = !open;
+        search = "";
+        focus = open;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!focus) return;
+        focus = false;
+        try { await searchBox.FocusAsync(); } catch (InvalidOperationException) { }
+    }
+
+    private async Task OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") { open = false; return; }
+        if (e.Key == "Enter" && search.Trim().Length > 0 && Groups().SelectMany(g => g.People).FirstOrDefault() is { } first) await Add(first.Id);
+    }
+
+    private async Task Add(Guid id)
+    {
+        open = false;
+        search = "";
+        if (!Selected.Contains(id)) await SelectedChanged.InvokeAsync([.. Selected, id]);
     }
 
     private Task Remove(Guid id) => SelectedChanged.InvokeAsync(Selected.Where(x => x != id).ToList());
