@@ -3,6 +3,18 @@ using NekcaCrm.Core.Model;
 namespace NekcaCrm.Core.Storage;
 
 /// <summary>A store that knows who is signed in (the Microsoft List trial), instead of the preview's "Using as" picker.</summary>
+/// <summary>
+/// A call log on a Microsoft List, wrapped one to one: the board's lanes are the List's own Call Status choices, in the
+/// List's order and with its wording, and a call's status is set to exactly one of them.
+/// </summary>
+public interface IListStatuses
+{
+    /// <summary>The List's Call Status choices; empty if the column has no choices (then the board uses its own lanes).</summary>
+    Task<IReadOnlyList<string>> GetStatusChoicesAsync();
+    /// <summary>Sets the call's Call Status to <paramref name="status"/> (one of the choices), adding a follow-up note if given.</summary>
+    Task<CallView> SetStatusAsync(StaffMember me, Guid callId, string status, string? note = null);
+}
+
 public interface ISignedInStore
 {
     /// <summary>The signed-in person, or null when signing in or connecting failed (see <see cref="Problem"/>).</summary>

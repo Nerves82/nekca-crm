@@ -11,7 +11,7 @@ namespace NekcaCrm.Core.Lists;
 /// Callers are the List's "Name of Caller" / "Caller Phone Number" / "Town of Caller"; a caller whose number matches a
 /// saved contact is shown as that contact.
 /// </summary>
-public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSettings settings, TimeProvider clock) : ICrmStore, ISignedInStore
+public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSettings settings, TimeProvider clock) : ICrmStore, ISignedInStore, IListStatuses
 {
     /// <summary>How old the copy of the List may be before the board fetches changes again.</summary>
     public static readonly TimeSpan RefreshAfter = TimeSpan.FromSeconds(10);
@@ -171,7 +171,8 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
         if (entry.DepartmentId != Guid.Empty && m.Departments.All(d => d.Id != entry.DepartmentId))
             problems.Add("That department isn't one of the List's choices.");
         if (entry.ServiceLocationId is { } loc && m.Locations.All(l => l.Id != loc)) problems.Add("That service location isn't one of the List's choices.");
-        if (entry.Status == CallStatus.InProgress && !(await inner.GetBoardSettingsAsync()).UseInProgress) problems.Add("The In progress lane is turned off.");
+        if (entry.StatusLabel is { } label && m.StatusChoices.Count > 0 && m.StatusChoice(label) is null)
+            problems.Add($"\"{label}\" isn't one of the List's Call Status choices.");
         if (problems.Count > 0) throw new CrmException(string.Join(" ", problems));
 
         Contact? caller = null;
@@ -198,31 +199,36 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
         return true;
     });
 
+    // The List is wrapped one to one: a status is whatever the List's Call Status choices allow, and a note never changes
+    // it. The List doesn't require a follow-up note to close a call, so neither does this.
+
+    public Task<IReadOnlyList<string>> GetStatusChoicesAsync() => Locked(async () => (await MapAsync()).StatusChoices);
+
+    public Task<CallView> SetStatusAsync(StaffMember me, Guid callId, string status, string? note = null) => Locked(async () =>
+    {
+        var (m, v, itemId) = await RequireAsync(me, callId);
+        return await SaveAsync(me, itemId, WithNote(m, v, me, m.StatusFields(status), note));
+    });
+
     public Task<CallView> MoveCallAsync(StaffMember me, Guid callId, CallStatus status, string? note = null) => Locked(async () =>
     {
         var (m, v, itemId) = await RequireAsync(me, callId);
-        var hasNote = !string.IsNullOrWhiteSpace(note);
-        if (status == CallStatus.InProgress && !(await inner.GetBoardSettingsAsync()).UseInProgress)
-            throw new CrmException("The In progress lane is turned off.");
-        if (status == CallStatus.ClosedFollowUp && v.Call.Notes.Count == 0 && !hasNote)
-            throw new CrmException("Add a follow-up note saying what was done before closing the call.");
-        if (status == CallStatus.InProgress && !m.HasInProgressChoice && v.Call.Notes.Count == 0 && !hasNote)
-            throw new CrmException("Add a note saying what you're doing: the List shows a call is in progress by its follow-up note.");
-        var fields = m.StatusFields(status);
-        if (hasNote) foreach (var (k, val) in m.NoteFields(v.Call, me, m.LookupForEmail(me.Email), Now, note!)) fields[k] = val;
-        return await SaveAsync(me, itemId, fields);
+        return await SaveAsync(me, itemId, WithNote(m, v, me, m.StatusFields(status), note));
     });
 
     public Task<CallView> AddCallNoteAsync(StaffMember me, Guid callId, string text) => Locked(async () =>
     {
         if (string.IsNullOrWhiteSpace(text)) throw new CrmException("Write the note first.");
         var (m, v, itemId) = await RequireAsync(me, callId);
-        var fields = m.NoteFields(v.Call, me, m.LookupForEmail(me.Email), Now, text);
-        // a note on a waiting call means someone has picked it up (shown as In progress)
-        if (v.Call.Status == CallStatus.AttentionNeeded && m.HasInProgressChoice && (await inner.GetBoardSettingsAsync()).UseInProgress)
-            foreach (var (k, val) in m.StatusFields(CallStatus.InProgress)) fields[k] = val;
-        return await SaveAsync(me, itemId, fields);
+        return await SaveAsync(me, itemId, m.NoteFields(v.Call, me, m.LookupForEmail(me.Email), Now, text));
     });
+
+    private Dictionary<string, object?> WithNote(CallListMap m, CallView v, StaffMember me, Dictionary<string, object?> fields, string? note)
+    {
+        if (!string.IsNullOrWhiteSpace(note))
+            foreach (var (k, val) in m.NoteFields(v.Call, me, m.LookupForEmail(me.Email), Now, note)) fields[k] = val;
+        return fields;
+    }
 
     public Task<CallView> UpdateCallAsync(StaffMember me, Guid callId, Guid? requestedStaffId, bool highImportance, bool fromVoicemail, Guid? serviceLocationId) =>
         Locked(async () =>

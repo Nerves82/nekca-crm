@@ -11,6 +11,14 @@ else
     <div class="settings-grid">
         <section class="card form">
             <h2>Call board lanes</h2>
+            @if (Session.ListLanes)
+            {
+                <p class="note">The call log is on a Microsoft List, so the lanes are the List's own Call Status choices, in the
+                    List's order: <strong>@string.Join(", ", Session.StatusChoices)</strong>. To change them, change the Call Status
+                    column's choices in the List; the board picks them up when NEKCA CRM restarts.</p>
+            }
+            else
+            {
             <p class="note">"Used" decides whether calls can be put in a lane. "Shown" decides whether the board draws it.
                 Attention needed and Closed are always used: they are the call statuses from the old List.</p>
             <table class="lane-settings">
@@ -37,11 +45,12 @@ else
             {
                 <p class="note">With In progress off, calls already in progress wait under Attention needed, and a note no longer moves a call.</p>
             }
-            <label>Keep closed calls on the board for
+            }
+            <label>Keep @(Session.ListLanes ? "calls with a closed status" : "closed calls") on the board for
                 <span class="row"><input type="number" min="1" max="90" @bind="board.ClosedDays" aria-label="Days closed calls stay" /> <span>days</span></span>
             </label>
             <div class="row">
-                <button class="primary" @onclick="SaveBoard">Save lanes</button>
+                <button class="primary" @onclick="SaveBoard">Save</button>
                 @if (boardSaved) { <span class="note">Saved.</span> }
             </div>
             @if (boardError is not null) { <p class="problem">@boardError</p> }
@@ -51,7 +60,8 @@ else
         {
             <section class="card form">
                 <h2>Departments and service locations</h2>
-                <p class="note">They come from the List's Department and Service Location choices: change them in the List.</p>
+                <p class="note">They come from the List's Department and Service Location choices, and the staff list comes from the
+                    List's site members: change them in the List.</p>
             </section>
         }
         else

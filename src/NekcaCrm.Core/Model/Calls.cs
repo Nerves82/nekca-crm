@@ -56,6 +56,8 @@ public sealed record Call
     /// <summary>The staff member the caller asked for; they get the alert.</summary>
     public Guid? RequestedStaffId { get; init; }
     public CallStatus Status { get; init; } = CallStatus.ClosedFirstContact;
+    /// <summary>On a Microsoft List: the row's Call Status exactly as the List has it (the board's lane). Null otherwise.</summary>
+    public string? StatusLabel { get; init; }
     public Guid? ServiceLocationId { get; init; }
     public bool HighImportance { get; init; }
     public bool FromVoicemail { get; init; }
@@ -82,6 +84,8 @@ public sealed record CallEntry
     public string? Details { get; init; }
     public Guid? RequestedStaffId { get; init; }
     public CallStatus Status { get; init; } = CallStatus.ClosedFirstContact;
+    /// <summary>On a Microsoft List: one of the List's Call Status choices, used instead of <see cref="Status"/>.</summary>
+    public string? StatusLabel { get; init; }
     public Guid? ServiceLocationId { get; init; }
     public bool HighImportance { get; init; }
     public bool FromVoicemail { get; init; }

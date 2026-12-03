@@ -20,6 +20,10 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock)
     public IReadOnlyList<StaffGroup> Groups { get; private set; } = [];
     public IReadOnlyList<ServiceLocation> Locations { get; private set; } = [];
     public BoardSettings Board { get; private set; } = new();
+    /// <summary>On a Microsoft List: its Call Status choices, which are the board's lanes. Empty otherwise.</summary>
+    public IReadOnlyList<string> StatusChoices { get; private set; } = [];
+    /// <summary>True when the board wraps a Microsoft List one to one (lanes, statuses, departments, locations are the List's).</summary>
+    public bool ListLanes => StatusChoices.Count > 0;
 
     /// <summary>Departments offered for new calls and contacts (removed ones stay only on old records).</summary>
     public IEnumerable<StaffGroup> ActiveGroups => Groups.Where(g => !g.Retired);
@@ -48,6 +52,7 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock)
         Groups = await Store.GetGroupsAsync();
         Locations = await Store.GetServiceLocationsAsync();
         Board = await Store.GetBoardSettingsAsync();
+        StatusChoices = await LoadStatusChoicesAsync();
         Me = Staff.FirstOrDefault() ?? new StaffMember { Name = "Nobody" };
         if (Store is ISignedInStore signedIn && await signedIn.GetSignedInAsync() is { } person)
         {
@@ -86,10 +91,29 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock)
         Groups = await Store.GetGroupsAsync();
         Locations = await Store.GetServiceLocationsAsync();
         Board = await Store.GetBoardSettingsAsync();
+        StatusChoices = await LoadStatusChoicesAsync();
         if (LastDepartmentId is { } d && Groups.All(g => g.Id != d || g.Retired)) LastDepartmentId = null;
         if (LastLocationId is { } l && Locations.All(x => x.Id != l || x.Retired)) LastLocationId = null;
         Notify();
     }
+
+    private async Task<IReadOnlyList<string>> LoadStatusChoicesAsync()
+    {
+        if (Store is not IListStatuses list) return [];
+        try { return await list.GetStatusChoicesAsync(); }
+        catch (CrmException) { return StatusChoices; }
+    }
+
+    /// <summary>The status to show for a call: the List's own wording on a List, the app's otherwise.</summary>
+    public string StatusText(Call c) => c.StatusLabel ?? NekcaCrm.Core.Rules.CallRules.Text(c.Status);
+
+    /// <summary>On a List: the lane a call is in (its status, or the first lane if the List has a status we don't know).</summary>
+    public string LaneFor(Call c) =>
+        StatusChoices.FirstOrDefault(s => string.Equals(s, c.StatusLabel?.Trim(), StringComparison.OrdinalIgnoreCase)) ?? StatusChoices.FirstOrDefault(s => !IsClosedStatus(s)) ?? StatusChoices[0];
+
+    /// <summary>On a List: whether a status counts as closed (closed calls leave the board after a few days).</summary>
+    public static bool IsClosedStatus(string status) =>
+        NekcaCrm.Core.Lists.CallListMap.StatusFor(status) is CallStatus.ClosedFirstContact or CallStatus.ClosedFollowUp;
 
     public string LocationName(Guid? id) => id is { } i ? Locations.FirstOrDefault(l => l.Id == i)?.Name ?? "" : "";
 

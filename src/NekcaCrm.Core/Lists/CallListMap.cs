@@ -114,7 +114,8 @@ public sealed partial class CallListMap
             notes.Add(new CallNote(StableId("note", $"{item.Id}/0"), followedUpBy ?? Guid.Empty, item.Modified, first));
         notes.AddRange(ParseAdditional(item.Id, Text(item, CallColumn.AdditionalFollowUp), received));
 
-        var status = StatusFor(Text(item, CallColumn.Status), notes.Count > 0);
+        var statusText = Text(item, CallColumn.Status);
+        var status = StatusFor(statusText);
         var closed = status is CallStatus.ClosedFirstContact or CallStatus.ClosedFollowUp;
         var (firstName, lastName) = CallRules.SplitName(name);
         var caller = new Contact
@@ -135,6 +136,7 @@ public sealed partial class CallListMap
             Reason = Text(item, CallColumn.Reason) is { Length: > 0 } r ? r : "(no reason given)",
             RequestedStaffId = Person(item, CallColumn.RequestedStaff),
             Status = status,
+            StatusLabel = statusText.Length > 0 ? statusText : null,
             ServiceLocationId = LocationFor(Text(item, CallColumn.ServiceLocation))?.Id,
             HighImportance = Bool(item, CallColumn.HighImportance),
             FromVoicemail = Bool(item, CallColumn.FromVoicemail),
@@ -161,19 +163,27 @@ public sealed partial class CallListMap
         choice.Length == 0 ? null : Locations.FirstOrDefault(l => Same(l.Name, choice)) ?? new ServiceLocation(StableId("loc", choice), choice);
 
     /// <summary>
-    /// The List has three statuses. "Attention Needed" with a follow-up note shows as In progress (someone has picked it
-    /// up), unless the List has its own "In Progress" choice.
+    /// The app's own idea of a List status, used for "is it closed" (how long it stays on the board) and the contact's
+    /// call history. The board itself shows the List's statuses as they are (<see cref="Call.StatusLabel"/>).
     /// </summary>
-    public CallStatus StatusFor(string choice, bool hasNotes)
+    public static CallStatus StatusFor(string choice)
     {
         var c = Squash(choice);
         if (c.Contains("firstcontact")) return CallStatus.ClosedFirstContact;
-        if (c.Contains("closed")) return CallStatus.ClosedFollowUp;
+        if (c.Contains("closed") || c.Contains("done") || c.Contains("complete")) return CallStatus.ClosedFollowUp;
         if (c.Contains("progress")) return CallStatus.InProgress;
-        return hasNotes && !HasInProgressChoice ? CallStatus.InProgress : CallStatus.AttentionNeeded;
+        return CallStatus.AttentionNeeded;
     }
 
-    public bool HasInProgressChoice => Choices(CallColumn.Status).Any(c => Squash(c).Contains("progress"));
+    /// <summary>The List's Call Status choices, in the List's order.</summary>
+    public IReadOnlyList<string> StatusChoices => Choices(CallColumn.Status);
+
+    /// <summary>The List's own spelling of <paramref name="status"/>, or null if it isn't one of its choices.</summary>
+    public string? StatusChoice(string status) => StatusChoices.FirstOrDefault(c => Same(c, status));
+
+    /// <summary>The List's choice closest to one of the app's statuses (for the logger's defaults and older code paths).</summary>
+    public string? ChoiceFor(CallStatus status) => StatusChoices.FirstOrDefault(c => StatusFor(c) == status)
+        ?? (status == CallStatus.ClosedFirstContact ? StatusChoices.FirstOrDefault(c => StatusFor(c) == CallStatus.ClosedFollowUp) : null);
 
     private string Text(ListItem item, CallColumn c) =>
         columns.TryGetValue(c, out var col) && item[col.Name] is { } v ? (Convert.ToString(v, CultureInfo.InvariantCulture) ?? "").Trim() : "";
@@ -269,15 +279,24 @@ public sealed partial class CallListMap
         if (!string.IsNullOrWhiteSpace(entry.Details)) Set(f, CallColumn.Reason, $"{entry.Reason.Trim()} — {entry.Details.Trim()}");
         SetPerson(f, CallColumn.AnsweredBy, lookupForMe, me.Name);
         if (entry.RequestedStaffId is { } r) SetPerson(f, CallColumn.RequestedStaff, LookupFor(r), Staff.FirstOrDefault(s => s.Id == r)?.Name);
-        SetStatus(f, entry.Status);
+        if (entry.StatusLabel is { } label) SetStatus(f, label);
+        else SetStatus(f, entry.Status);
         if (entry.ServiceLocationId is { } loc && Locations.FirstOrDefault(l => l.Id == loc) is { } l) SetChoiceOrText(f, CallColumn.ServiceLocation, l.Name);
         Set(f, CallColumn.HighImportance, entry.HighImportance);
         Set(f, CallColumn.FromVoicemail, entry.FromVoicemail);
         return f;
     }
 
-    /// <summary>Fields that set a call's status; In progress without its own choice is Attention Needed plus a note.</summary>
+    /// <summary>Fields that set a call's status to the List's choice nearest <paramref name="status"/>.</summary>
     public Dictionary<string, object?> StatusFields(CallStatus status)
+    {
+        var f = new Dictionary<string, object?>();
+        SetStatus(f, status);
+        return f;
+    }
+
+    /// <summary>Fields that set a call's status to exactly one of the List's choices.</summary>
+    public Dictionary<string, object?> StatusFields(string status)
     {
         var f = new Dictionary<string, object?>();
         SetStatus(f, status);
@@ -363,14 +382,16 @@ public sealed partial class CallListMap
     private void SetStatus(Dictionary<string, object?> f, CallStatus status)
     {
         if (!columns.TryGetValue(CallColumn.Status, out var col)) return;
-        string Pick(string want, string fallback) => col.Choices.FirstOrDefault(c => Squash(c).Contains(want)) ?? fallback;
-        f[col.Name] = status switch
-        {
-            CallStatus.ClosedFirstContact => Pick("firstcontact", "Closed on First Contact"),
-            CallStatus.ClosedFollowUp => Pick("followup", "Closed on Follow Up"),
-            CallStatus.InProgress when HasInProgressChoice => Pick("progress", "In Progress"),
-            _ => Pick("attention", "Attention Needed"),
-        };
+        f[col.Name] = ChoiceFor(status) ?? (col.Choices.Count > 0
+            ? throw new ListException($"The List's Call Status has no choice for \"{CallRules.Text(status)}\".")
+            : CallRules.Text(status));
+    }
+
+    private void SetStatus(Dictionary<string, object?> f, string status)
+    {
+        if (!columns.TryGetValue(CallColumn.Status, out var col)) return;
+        f[col.Name] = col.Choices.Count == 0 ? status.Trim()
+            : StatusChoice(status) ?? throw new ListException($"\"{status}\" isn't one of the List's Call Status choices.");
     }
 
     private void SetPerson(Dictionary<string, object?> f, CallColumn c, int? lookupId, string? name)
