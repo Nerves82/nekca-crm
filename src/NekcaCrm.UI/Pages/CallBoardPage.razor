@@ -93,6 +93,11 @@ else if (Session.CallSource is { } source)
                             var others = c.RequestedStaffIds.Where(r => r != Session.Me.Id).Select(Session.ShortName).ToList();
                             <span class="for @(forMe ? "me" : "")">for @string.Join(", ", (forMe ? new[] { "me" } : []).Concat(others))</span>
                         }
+                        @if (c.Appointment is { } appt)
+                        {
+                            <span class="appt-flag @(appt.End < Session.Now.DateTime ? "past" : appt.Start.Date == Session.Now.Date ? "today" : "")"
+                                  title="@ApptTitle(appt)">📅 @ApptWhen(appt)</span>
+                        }
                         @if (c.FromVoicemail) { <span class="flag">voicemail</span> }
                         @if (c.Status == CallStatus.ClosedFirstContact && !Session.ListLanes) { <span class="flag">first contact</span> }
                         @if (c.Notes.Count > 0) { <span class="flag" title="Follow-up notes">@c.Notes.Count note@(c.Notes.Count == 1 ? "" : "s")</span> }
@@ -256,6 +261,19 @@ else if (Session.CallSource is { } source)
 
     private Task ShowClosedToo() => Change(Session.CallFilter with { OpenOnly = false });
     private bool choosingMine;
+
+    /// <summary>"Today 2:00 PM", "Tomorrow 10:00 AM", "Mon 9:00 AM", "Dec 18, 1:00 PM".</summary>
+    private string ApptWhen(Appointment a)
+    {
+        var today = Session.Now.Date;
+        var t = a.Start.ToString("h:mm tt");
+        if (a.Start.Date == today) return "Today " + t;
+        if (a.Start.Date == today.AddDays(1)) return "Tomorrow " + t;
+        return a.Start.ToString(a.Start.Date > today && a.Start.Date < today.AddDays(7) ? "ddd h:mm tt" : "MMM d, h:mm tt");
+    }
+
+    private static string ApptTitle(Appointment a) => "Appointment " + a.Start.ToString("ddd MMM d, h:mm tt")
+        + (a.Where.Length > 0 ? " · " + a.Where : "") + (a.People.Count > 0 ? " · with " + string.Join(", ", a.People) : "");
 
     private Task ToggleMine()
     {
