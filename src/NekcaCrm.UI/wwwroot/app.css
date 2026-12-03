@@ -213,3 +213,5 @@ table.list tr.picked td { background: var(--soft); }
 .needs-me .sub-inline { margin-left: 4px; }
 .needs-me button { padding: 4px 14px; }
 @media (prefers-color-scheme: dark) { .needs-me { background: #3a1d1a; color: #f6d2cd; border-bottom-color: #5c2b26; } .needs-me .important { color: #ff8a80; } }
+.segmented.compact { margin: 2px 0 10px; }
+.segmented.compact button { padding: 4px 8px; font-size: 13px; line-height: 1.25; min-height: 0; }

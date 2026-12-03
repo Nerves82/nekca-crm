@@ -152,6 +152,12 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Cor
         catch (IOException) { /* a preference; never worth failing a call over */ }
     }
 
+    /// <summary>The List's statuses in this computer's lane order (the board's left-to-right order).</summary>
+    public IReadOnlyList<string> OrderedStatusChoices => LaneOrder.Apply(StatusChoices.ToList(), LoadPrefs()?.LaneOrder);
+
+    /// <summary>Call after saving per-computer preferences elsewhere (the board's lane order) so they're read again.</summary>
+    public void PrefsChanged() => cachedPrefs = null;
+
     private NekcaCrm.Core.Lists.CallListSettings? cachedPrefs;
     private NekcaCrm.Core.Lists.CallListSettings? LoadPrefs()
     {
