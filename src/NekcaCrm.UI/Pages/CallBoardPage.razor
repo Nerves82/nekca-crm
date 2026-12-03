@@ -155,6 +155,7 @@ else if (Session.CallSource is { } source)
     {
         try
         {
+            await Session.RetryStatusChoicesAsync();
             calls = await Session.Store.GetBoardAsync(Session.Me, Session.CallFilter with { ClosedDays = Session.Board.ClosedDays });
             forMeCount = (await Session.Store.GetBoardAsync(Session.Me, new CallFilter { ForMe = true, ClosedDays = 0 }))
                 .Count(v => !v.Call.IsClosed);
