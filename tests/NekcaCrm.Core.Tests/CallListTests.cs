@@ -74,15 +74,15 @@ public class CallListTests
     }
 
     [Fact]
-    public async Task Notes_go_in_follow_up_columns_and_mark_the_call_in_progress()
+    public async Task Notes_go_in_follow_up_columns_and_leave_the_status_alone()
     {
         var s = await Make();
-        var waiting = (await s.Store.GetBoardAsync(s.Me, All)).First(v => v.Call.Status == CallStatus.AttentionNeeded && v.Call.Notes.Count == 0);
-        // without an In Progress choice, a call can't be put in progress without saying what's being done
-        await Assert.ThrowsAsync<CrmException>(() => s.Store.MoveCallAsync(s.Me, waiting.Call.Id, CallStatus.InProgress));
+        var waiting = (await s.Store.GetBoardAsync(s.Me, All)).First(v => v.Call.StatusLabel == "Attention Needed" && v.Call.Notes.Count == 0);
 
         var after = await s.Store.AddCallNoteAsync(s.Me, waiting.Call.Id, "Left a voicemail");
-        Assert.Equal(CallStatus.InProgress, after.Call.Status);
+        // one to one with the List: a note is a note, the status stays what the List says
+        Assert.Equal("Attention Needed", after.Call.StatusLabel);
+        Assert.Equal(CallStatus.AttentionNeeded, after.Call.Status);
         var row = s.List.Item(waiting.Call.ListId!.Value);
         Assert.Equal("Left a voicemail", row["Follow_x0020_Up_x0020_Note"]);
         Assert.Equal("Attention Needed", row["Call_x0020_Status"]);
@@ -102,17 +102,45 @@ public class CallListTests
     }
 
     [Fact]
-    public async Task Closing_needs_a_note_and_an_in_progress_choice_is_used_when_there_is_one()
+    public async Task Lanes_are_the_Lists_own_status_choices()
+    {
+        var s = await Make();
+        var statuses = (IListStatuses)s.Store;
+        Assert.Equal(["Closed on First Contact", "Attention Needed", "Closed on Follow Up"], (await statuses.GetStatusChoicesAsync()).ToArray());
+
+        var waiting = (await s.Store.GetBoardAsync(s.Me, All)).First(v => v.Call.StatusLabel == "Attention Needed" && v.Call.Notes.Count == 0);
+        // the List doesn't need a note to close a call, so neither does the board
+        var done = await statuses.SetStatusAsync(s.Me, waiting.Call.Id, "closed on follow up");
+        Assert.Equal("Closed on Follow Up", done.Call.StatusLabel);
+        Assert.True(done.Call.IsClosed);
+        Assert.Equal("Closed on Follow Up", s.List.Item(waiting.Call.ListId!.Value)["Call_x0020_Status"]);
+
+        var back = await statuses.SetStatusAsync(s.Me, waiting.Call.Id, "Attention Needed", "Caller rang again");
+        Assert.Equal("Attention Needed", back.Call.StatusLabel);
+        Assert.Equal("Caller rang again", s.List.Item(waiting.Call.ListId!.Value)["Follow_x0020_Up_x0020_Note"]);
+
+        await Assert.ThrowsAsync<CrmException>(() => statuses.SetStatusAsync(s.Me, waiting.Call.Id, "In Progress"));
+        // the app's own In progress lane doesn't exist on this List
+        await Assert.ThrowsAsync<CrmException>(() => s.Store.MoveCallAsync(s.Me, waiting.Call.Id, CallStatus.InProgress));
+    }
+
+    [Fact]
+    public async Task New_calls_take_the_Lists_status_and_an_extra_choice_becomes_a_lane()
     {
         var s = await Make(inProgressChoice: true);
-        var waiting = (await s.Store.GetBoardAsync(s.Me, All)).First(v => v.Call.Status == CallStatus.AttentionNeeded && v.Call.Notes.Count == 0);
-        await Assert.ThrowsAsync<CrmException>(() => s.Store.MoveCallAsync(s.Me, waiting.Call.Id, CallStatus.ClosedFollowUp));
-        var moved = await s.Store.MoveCallAsync(s.Me, waiting.Call.Id, CallStatus.InProgress);
-        Assert.Equal(CallStatus.InProgress, moved.Call.Status);
-        Assert.Equal("In Progress", s.List.Item(waiting.Call.ListId!.Value)["Call_x0020_Status"]);
-        var done = await s.Store.MoveCallAsync(s.Me, waiting.Call.Id, CallStatus.ClosedFollowUp, "Called back, all set");
-        Assert.Equal("Called back, all set", s.List.Item(waiting.Call.ListId!.Value)["Follow_x0020_Up_x0020_Note"]);
-        Assert.Equal(CallStatus.ClosedFollowUp, done.Call.Status);
+        var statuses = (IListStatuses)s.Store;
+        Assert.Contains("In Progress", await statuses.GetStatusChoicesAsync());
+        var dept = (await s.Store.GetGroupsAsync()).First(g => g.Name == "Housing");
+        var v = await s.Store.LogCallAsync(s.Me, new CallEntry
+        {
+            Phone = "8025550123", CallerName = "Fake Person", DepartmentId = dept.Id, Reason = "Question", StatusLabel = "In Progress",
+        });
+        Assert.Equal("In Progress", v.Call.StatusLabel);
+        Assert.Equal("In Progress", s.List.Item(v.Call.ListId!.Value)["Call_x0020_Status"]);
+        await Assert.ThrowsAsync<CrmException>(() => s.Store.LogCallAsync(s.Me, new CallEntry
+        {
+            Phone = "8025550124", CallerName = "Fake Person", DepartmentId = dept.Id, Reason = "Question", StatusLabel = "Made up",
+        }));
     }
 
     [Fact]

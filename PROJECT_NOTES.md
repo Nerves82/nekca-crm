@@ -89,6 +89,12 @@ never passes through build sessions: tests and the preview use `FakeListClient`.
 - Settings > Call log source (per computer, `%LOCALAPPDATA%\NekcaCrm\call-list.json`): site, List, client ID,
   tenant, permission, admin emails, Test connection. Switching needs a restart.
 - Setup steps: [docs/call-list-trial.md](docs/call-list-trial.md).
+- Dec 3: IT can't make the app registration yet; the default sign-in is Microsoft's "Microsoft Graph Command Line
+  Tools" app with delegated Sites.ReadWrite.All (works because NEKCA allows user consent; Steve signed in Dec 3).
+- Steve, Dec 3: List mode is a strict 1-to-1 wrapper on the List. The lanes are the List's own Call Status choices in
+  the List's order and wording (`IListStatuses`); the logger offers the same choices; a note never changes the status;
+  closing needs no note (the List doesn't require one). Departments, locations and staff come from the List too. The
+  app's own lanes (In progress etc.), departments and locations are only for non-List mode.
 
 ## Contact groups (Dec 2026)
 

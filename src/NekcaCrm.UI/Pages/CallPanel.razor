@@ -14,7 +14,7 @@
             <button class="link" @onclick="Close">Close</button>
         </header>
         <div class="status-row">
-            <span class="status @CallRules.Lane(c.Status, Session.Board).ToString().ToLowerInvariant()">@CallRules.Text(c.Status)</span>
+            <span class="status @CallRules.Lane(c.Status).ToString().ToLowerInvariant()">@Session.StatusText(c)</span>
             @if (c.HighImportance) { <span class="status important">High importance</span> }
         </div>
         <div class="caller-found">
@@ -70,11 +70,23 @@
         <textarea rows="2" @bind="note" @bind:event="oninput" placeholder="What was done? e.g. Called back, left voicemail" aria-label="Follow-up note"></textarea>
         <div class="row actions">
             <button @onclick="AddNote" disabled="@string.IsNullOrWhiteSpace(note)">Add note</button>
-            @if (!c.IsClosed)
+            @if (!c.IsClosed && !Session.ListLanes)
             {
                 <button class="primary" @onclick="AddNoteAndClose">@(string.IsNullOrWhiteSpace(note) ? "Close call" : "Add note and close")</button>
             }
         </div>
+        @if (Session.ListLanes)
+        {
+            @* the List's own statuses, one to one; a typed note goes along with the move *@
+            <div class="row actions">
+                @foreach (var s in Session.StatusChoices.Where(s => s != Session.LaneFor(c)))
+                {
+                    <button class="@(CrmSession.IsClosedStatus(s) && !c.IsClosed ? "primary" : "")" @onclick="() => SetStatus(s)">@(string.IsNullOrWhiteSpace(note) ? s : $"Add note + {s}")</button>
+                }
+            </div>
+        }
+        else
+        {
         <div class="row actions">
             @if (Session.Board.UseInProgress)
             {
@@ -86,6 +98,7 @@
                 <button @onclick="() => Move(CallStatus.AttentionNeeded)">@(c.IsClosed ? "Reopen" : "Needs attention")</button>
             }
         </div>
+        }
         @if (error is not null) { <p class="problem">@error</p> }
 
         @if (earlier.Count > 0)
@@ -94,7 +107,7 @@
             <ul class="recent">
                 @foreach (var e in earlier.Take(5))
                 {
-                    <li>@e.ReceivedAt.ToLocalTime().ToString("MMM d") · @Session.GroupName(e.DepartmentId): @e.Reason <span class="sub-inline">(@CallRules.Text(e.Status))</span></li>
+                    <li>@e.ReceivedAt.ToLocalTime().ToString("MMM d") · @Session.GroupName(e.DepartmentId): @e.Reason <span class="sub-inline">(@Session.StatusText(e))</span></li>
                 }
             </ul>
         }
@@ -143,6 +156,12 @@
     private Task AddNoteAndClose() => Run(async () =>
     {
         await Session.Store.MoveCallAsync(Session.Me, CallId, CallStatus.ClosedFollowUp, note);
+        note = "";
+    });
+
+    private Task SetStatus(string s) => Run(async () =>
+    {
+        await ((IListStatuses)Session.Store).SetStatusAsync(Session.Me, CallId, s, note);
         note = "";
     });
 

@@ -1,3 +1,4 @@
+@using NekcaCrm.Core.Lists
 @implements IAsyncDisposable
 @inject CrmSession Session
 @inject IJSRuntime JS
@@ -24,7 +25,7 @@
 }
 else if (Session.CallSource is { } source)
 {
-    <p class="source note">Calls are in the @source. Changes made there show here within 20 seconds.</p>
+    <p class="source note">Calls are in the @source@(Session.ListLanes ? ", shown one to one: lanes are its Call Status choices" : ""). Changes made there show here within 20 seconds.</p>
 }
 @if (message is not null)
 {
@@ -38,9 +39,9 @@ else if (Session.CallSource is { } source)
 <div class="board @(openId is not null || loggerOpen ? "with-panel" : "")" style="--lanes: @Lanes.Count" @ref="boardEl">
     @foreach (var lane in Lanes)
     {
-        var cards = CallRules.Order(lane, calls.Where(v => CallRules.Lane(v.Call.Status, Session.Board) == lane)).ToList();
-        <section class="lane" aria-label="@CallRules.Text(lane)" data-lane="@lane">
-            <header><span>@CallRules.Text(lane)</span><span class="count">@cards.Count</span></header>
+        var cards = CallRules.Order(lane.Closed ? CallLane.Closed : CallLane.AttentionNeeded, calls.Where(v => lane.Holds(v.Call))).ToList();
+        <section class="lane @(lane.Closed ? "closed" : "")" aria-label="@lane.Title" data-lane="@lane.Key">
+            <header><span>@lane.Title</span><span class="count">@cards.Count</span></header>
             @foreach (var v in cards)
             {
                 var c = v.Call;
@@ -53,12 +54,12 @@ else if (Session.CallSource is { } source)
                         <span class="dept">@Session.GroupName(c.DepartmentId)</span>
                         @if (c.RequestedStaffId is { } r) { <span class="for @(r == Session.Me.Id ? "me" : "")">for @(r == Session.Me.Id ? "me" : Session.ShortName(r))</span> }
                         @if (c.FromVoicemail) { <span class="flag">voicemail</span> }
-                        @if (c.Status == CallStatus.ClosedFirstContact) { <span class="flag">first contact</span> }
+                        @if (c.Status == CallStatus.ClosedFirstContact && !Session.ListLanes) { <span class="flag">first contact</span> }
                         @if (c.Notes.Count > 0) { <span class="flag" title="Follow-up notes">@c.Notes.Count note@(c.Notes.Count == 1 ? "" : "s")</span> }
                     </div>
                 </article>
             }
-            @if (cards.Count == 0) { <p class="empty">@(lane == CallLane.Closed ? $"Nothing closed in the last {Session.Board.ClosedDays} days." : "Nothing here.")</p> }
+            @if (cards.Count == 0) { <p class="empty">@(lane.Closed ? $"Nothing in the last {Session.Board.ClosedDays} days." : "Nothing here.")</p> }
         </section>
     }
 
@@ -76,14 +77,14 @@ else if (Session.CallSource is { } source)
 {
     <div class="dialog-backdrop">
         <div class="dialog" role="dialog" aria-label="Close call">
-            <h2>Close call #@closing.Call.Number</h2>
+            <h2>@(closingStatus is { } cs ? $"Call #{closing.Call.Number}: {cs}" : $"Close call #{closing.Call.Number}")</h2>
             <p class="note">@closing.Caller.DisplayName: @closing.Call.Reason</p>
-            <label>What was done? @(closing.Call.Notes.Count > 0 ? "(optional)" : "")
+            <label>What was done? @(closing.Call.Notes.Count > 0 || closingStatus is not null ? "(optional)" : "")
                 <textarea rows="3" @bind="closeNote" @bind:event="oninput" placeholder="e.g. Called back, delivery set for Friday"></textarea>
             </label>
             @if (closeError is not null) { <p class="problem">@closeError</p> }
             <div class="row">
-                <button class="primary" @onclick="ConfirmClose">Close call</button>
+                <button class="primary" @onclick="ConfirmClose">@(closingStatus is null ? "Close call" : "Save")</button>
                 <button @onclick="() => closing = null">Cancel</button>
             </div>
         </div>
@@ -99,13 +100,24 @@ else if (Session.CallSource is { } source)
     private IJSObjectReference? module;
     private DotNetObjectReference<CallBoardPage>? self;
 
-    /// <summary>The lanes the admin chose to show (Settings).</summary>
-    private List<CallLane> Lanes => Enum.GetValues<CallLane>().Where(Session.Board.Shows).ToList();
+    /// <summary>A lane on the board: one of the app's own, or (on a Microsoft List) one of the List's Call Status choices.</summary>
+    private sealed record BoardLane(string Key, string Title, bool Closed, Func<Call, bool> Holds);
+
+    /// <summary>
+    /// On a Microsoft List the lanes are the List's own statuses, in its order and wording, one to one. Otherwise they're
+    /// the app's lanes the admin chose to show (Settings).
+    /// </summary>
+    private List<BoardLane> Lanes => Session.ListLanes
+        ? Session.StatusChoices.Select(s => new BoardLane(s, s, CrmSession.IsClosedStatus(s), c => Session.LaneFor(c) == s)).ToList()
+        : Enum.GetValues<CallLane>().Where(Session.Board.Shows)
+            .Select(l => new BoardLane(l.ToString(), CallRules.Text(l), l == CallLane.Closed, c => CallRules.Lane(c.Status, Session.Board) == l)).ToList();
     private Guid? openId;
     private bool loggerOpen;
     private string? message;
     private Guid? undoId;
     private CallView? closing;
+    /// <summary>On a List: the closed status the call is being moved to.</summary>
+    private string? closingStatus;
     private string closeNote = "";
     private string? closeError;
 
@@ -195,13 +207,33 @@ else if (Session.CallSource is { } source)
     [JSInvokable]
     public async Task DropCard(string callId, string laneName)
     {
-        if (!Guid.TryParse(callId, out var id) || !Enum.TryParse<CallLane>(laneName, out var lane)) return;
+        var lane = Lanes.FirstOrDefault(l => l.Key == laneName);
+        if (!Guid.TryParse(callId, out var id) || lane is null) return;
         var v = calls.FirstOrDefault(x => x.Call.Id == id);
-        if (v is null || CallRules.Lane(v.Call.Status, Session.Board) == lane) return;
+        if (v is null || lane.Holds(v.Call)) return;
         message = null;
-        try { await Drop(v, lane); }
+        try
+        {
+            if (Session.ListLanes) await DropOnList(v, lane);
+            else await Drop(v, Enum.Parse<CallLane>(lane.Key));
+        }
         catch (CrmException ex) { message = ex.Message; undoId = null; }
         StateHasChanged();
+    }
+
+    private async Task DropOnList(CallView v, BoardLane lane)
+    {
+        // closing after a follow-up asks what was done (optional, as in the List); anything else just moves
+        if (lane.Closed && CallListMap.StatusFor(lane.Key) != CallStatus.ClosedFirstContact)
+        {
+            closing = v;
+            closingStatus = lane.Key;
+            closeNote = "";
+            closeError = null;
+            return;
+        }
+        await ((IListStatuses)Session.Store).SetStatusAsync(Session.Me, v.Call.Id, lane.Key);
+        await Reload();
     }
 
     private async Task Drop(CallView v, CallLane lane)
@@ -209,6 +241,7 @@ else if (Session.CallSource is { } source)
         if (lane == CallLane.Closed)
         {
             closing = v;
+            closingStatus = null;
             closeNote = "";
             closeError = null;
             return;
@@ -222,7 +255,8 @@ else if (Session.CallSource is { } source)
         if (closing is null) return;
         try
         {
-            await Session.Store.MoveCallAsync(Session.Me, closing.Call.Id, CallStatus.ClosedFollowUp, closeNote);
+            if (closingStatus is { } status) await ((IListStatuses)Session.Store).SetStatusAsync(Session.Me, closing.Call.Id, status, closeNote);
+            else await Session.Store.MoveCallAsync(Session.Me, closing.Call.Id, CallStatus.ClosedFollowUp, closeNote);
             closing = null;
             await Reload();
         }
