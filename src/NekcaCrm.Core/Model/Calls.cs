@@ -118,6 +118,8 @@ public sealed record CallFilter
     public Guid? ServiceLocationId { get; init; }
     /// <summary>Phone digits, caller name, reason or call number.</summary>
     public string? Search { get; init; }
+    /// <summary>Only calls received at or after this (the board's history window); null for all.</summary>
+    public DateTimeOffset? Since { get; init; }
     /// <summary>Closed calls stay on the board this many days.</summary>
     public int ClosedDays { get; init; } = 7;
 }

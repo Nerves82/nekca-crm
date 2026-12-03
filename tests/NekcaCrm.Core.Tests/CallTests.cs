@@ -58,6 +58,7 @@ public class CallRuleTests
     [InlineData(12, "12m")]
     [InlineData(180, "3h")]
     [InlineData(60 * 24, "Yesterday")]
+    [InlineData(60 * 24 * 380, "Nov 17, 2025")]
     public void Ages(int minutesAgo, string expected) => Assert.Equal(expected, CallRules.Age(Now.AddMinutes(-minutesAgo), Now));
 
     [Fact]
@@ -69,7 +70,15 @@ public class CallRuleTests
         var old = new CallView(new Call { ReceivedAt = Now.AddHours(-3) }, caller);
         var recent = new CallView(new Call { ReceivedAt = Now.AddHours(-1) }, caller);
         var urgent = new CallView(new Call { ReceivedAt = Now.AddMinutes(-5), HighImportance = true }, caller);
-        Assert.Equal([urgent, old, recent], CallRules.Order(CallLane.AttentionNeeded, [recent, old, urgent]));
+        // newest first, in every lane (Steve, Dec 3)
+        Assert.Equal([urgent, recent, old], CallRules.Order([recent, old, urgent]));
+        Assert.True(CallRules.InWindow(recent.Call, Now.AddDays(-CallRules.HistoryDays)));
+        Assert.False(CallRules.InWindow(new Call { ReceivedAt = Now.AddDays(-31) }, Now.AddDays(-CallRules.HistoryDays)));
+        Assert.True(CallRules.InWindow(new Call { ReceivedAt = Now.AddDays(-400) }, null));
+        var me = new StaffMember();
+        var yearOld = new CallView(new Call { ReceivedAt = Now.AddDays(-365), Status = CallStatus.AttentionNeeded }, caller);
+        Assert.False(CallRules.Matches(yearOld, new CallFilter { Since = Now.AddDays(-30) }, me, Now));
+        Assert.True(CallRules.Matches(yearOld, new CallFilter { Since = Now.AddDays(-400) }, me, Now));
     }
 
     [Fact]

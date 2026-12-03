@@ -38,7 +38,7 @@
     {
         try
         {
-            var mine = (await Session.Store.GetBoardAsync(Session.Me, CallRules.NeedsMeFilter)).Where(v => CallRules.NeedsMe(v.Call, Session.Me)).ToList();
+            var mine = (await Session.Store.GetBoardAsync(Session.Me, CallRules.NeedsMeFilter with { Since = Session.HistorySince })).Where(v => CallRules.NeedsMe(v.Call, Session.Me)).ToList();
             (count, important) = (mine.Count, mine.Count(v => v.Call.HighImportance));
             oldest = mine.Count > 0 ? mine.Min(v => v.Call.ReceivedAt) : null;
         }

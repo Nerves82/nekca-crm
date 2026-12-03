@@ -305,7 +305,11 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
         var known = await inner.GetGroupsAsync();
         try
         {
-            var fromList = await Locked(async () => (await MapAsync()).Departments);
+            var fromList = await Locked(async () =>
+            {
+                var m = await MapAsync();
+                return m.Departments.Concat(m.OtherDepartments(items.Values)).ToList();
+            });
             // the app's own departments still label saved contacts
             return fromList.Concat(known.Where(k => fromList.All(f => f.Id != k.Id)).Select(k => k with { Retired = true })).ToList();
         }

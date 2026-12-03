@@ -158,6 +158,14 @@ public sealed partial class CallListMap
             && int.TryParse(Convert.ToString(v, CultureInfo.InvariantCulture)?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n > 0
             ? n : item.Id;
 
+    /// <summary>
+    /// Departments rows use that aren't (any longer) among the column's choices, e.g. on old calls: kept as retired
+    /// departments so cards show the List's own wording instead of "Unknown".
+    /// </summary>
+    public IReadOnlyList<StaffGroup> OtherDepartments(IEnumerable<ListItem> items) =>
+        items.Select(i => DepartmentFor(Text(i, CallColumn.Department))).OfType<StaffGroup>()
+            .Where(g => Departments.All(d => d.Id != g.Id)).DistinctBy(g => g.Id).Select(g => g with { Retired = true }).ToList();
+
     private StaffGroup? DepartmentFor(string choice) =>
         choice.Length == 0 ? null
         : Departments.FirstOrDefault(d => Same(d.Name, Model.Departments.FromListChoice(choice) ?? choice))

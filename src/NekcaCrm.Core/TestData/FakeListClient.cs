@@ -101,6 +101,32 @@ public sealed class FakeListClient : IListClient
         }
     }
 
+    /// <summary>
+    /// Old made-up rows like a long-running phone log has: months back, one with a department that's no longer a choice,
+    /// one with none. For the preview and tests of the board's history window.
+    /// </summary>
+    public FakeListClient WithOldRows(DateTimeOffset now)
+    {
+        (int Days, string? Dept, string Status)[] old =
+            [(45, "AA Fuel", "Attention Needed"), (75, "AA Weatherization", "Attention Needed"), (200, null, "Closed on Follow Up"), (380, "AA Housing", "Attention Needed")];
+        foreach (var (days, dept, status) in old)
+        {
+            var id = nextId++;
+            var at = now.AddDays(-days);
+            items[id] = new ListItem(id, new Dictionary<string, object?>
+            {
+                ["Title"] = (900 + id).ToString(),
+                ["Call_x0020_Date_x0020_and_x0020_Time"] = at.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                ["Department"] = dept,
+                ["Name_x0020_of_x0020_Caller"] = $"Oldrow Testcaller{id}",
+                ["Caller_x0020_Phone_x0020_Number"] = $"(802) 555-01{id % 100:00}",
+                ["Reason_x0020_for_x0020_Call"] = $"Old test call from {days} days ago",
+                ["Call_x0020_Status"] = status,
+            }, at);
+        }
+        return this;
+    }
+
     private void Check()
     {
         if (FailWith is not null) throw new ListException(FailWith);

@@ -31,6 +31,10 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Cor
 
     /// <summary>The call board's filters, kept while the window is open.</summary>
     public CallFilter CallFilter { get; set; } = new() { MyDepartments = true };
+    /// <summary>How many days back the board shows (a month at first; "Load older calls" adds a month), kept while the window is open.</summary>
+    public int HistoryDays { get; set; } = CallRules.HistoryDays;
+    public DateTimeOffset HistorySince => Now.AddDays(-HistoryDays);
+
     /// <summary>The department and location last used on "Log a call", offered first next time.</summary>
     public Guid? LastDepartmentId { get; set; }
     public Guid? LastLocationId { get; set; }
@@ -84,7 +88,7 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Cor
     }
 
     public string StaffName(Guid id) => Staff.FirstOrDefault(s => s.Id == id)?.Name ?? "Unknown";
-    public string GroupName(Guid id) => Groups.FirstOrDefault(g => g.Id == id)?.Name ?? "Unknown group";
+    public string GroupName(Guid id) => id == Guid.Empty ? "No department" : Groups.FirstOrDefault(g => g.Id == id)?.Name ?? "Unknown group";
 
     /// <summary>After an admin changes Settings: departments, locations and the board.</summary>
     public async Task ReloadListsAsync()

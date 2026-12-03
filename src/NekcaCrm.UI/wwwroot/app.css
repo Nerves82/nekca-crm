@@ -215,3 +215,5 @@ table.list tr.picked td { background: var(--soft); }
 @media (prefers-color-scheme: dark) { .needs-me { background: #3a1d1a; color: #f6d2cd; border-bottom-color: #5c2b26; } .needs-me .important { color: #ff8a80; } }
 .segmented.compact { margin: 2px 0 10px; }
 .segmented.compact button { padding: 4px 8px; font-size: 13px; line-height: 1.25; min-height: 0; }
+.load-older { display: block; width: 100%; margin-top: 8px; padding: 8px; border: 1px dashed var(--line); background: transparent; border-radius: 8px; color: var(--fg); font-size: 14px; cursor: pointer; }
+.load-older:hover { background: var(--soft); }
