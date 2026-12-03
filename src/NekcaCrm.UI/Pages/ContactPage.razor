@@ -18,7 +18,7 @@ else
             <dl>
                 <dt>Kind</dt><dd>@contact.Kind</dd>
                 @if (contact.Organization is { } org) { <dt>Organization</dt><dd>@org</dd> }
-                <dt>Phone</dt><dd>@(contact.Phone is null ? "—" : Phone.Format(contact.Phone))</dd>
+                <dt>Phone</dt><dd>@if (contact.Phone is null) { <text>—</text> } else { <PhoneLink Number="@contact.Phone" /> }</dd>
                 <dt>Email</dt><dd>@(contact.Email ?? "—")</dd>
                 <dt>Address</dt><dd>@(contact.Address.IsEmpty ? "—" : contact.Address.ToString())</dd>
                 @if (contact.DateOfBirth is { } dob) { <dt>Date of birth</dt><dd>@dob.ToString("MM/dd/yyyy")</dd> }

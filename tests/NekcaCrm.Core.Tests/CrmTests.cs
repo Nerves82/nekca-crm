@@ -27,6 +27,16 @@ public class PhoneTests
 
     [Fact]
     public void Formats() => Assert.Equal("(802) 555-0142", Phone.Format("8025550142"));
+
+    [Fact]
+    public void Teams_call_links()
+    {
+        Assert.Equal("+18025550142", Phone.E164("(802) 555-0142"));
+        // the form Microsoft documents for calling a phone number from Teams
+        Assert.Equal("msteams:/l/call/0/0?users=4:+18025550142", Phone.TeamsCallLink("1-802-555-0142"));
+        Assert.Null(Phone.TeamsCallLink("555-0142"));
+        Assert.Null(Phone.TeamsCallLink(null));
+    }
 }
 
 public class ContactRuleTests

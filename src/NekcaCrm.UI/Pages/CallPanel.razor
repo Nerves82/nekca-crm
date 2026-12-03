@@ -19,7 +19,7 @@
         </div>
         <div class="caller-found">
             <div><strong>@view.Caller.DisplayName</strong></div>
-            <div>@Phone.Format(view.Caller.Phone)@(view.Caller.Address.Town.Length > 0 ? $" · {view.Caller.Address.Town}" : "")</div>
+            <div><PhoneLink Number="@view.Caller.Phone" />@(view.Caller.Address.Town.Length > 0 ? $" · {view.Caller.Address.Town}" : "")</div>
             @if (view.CallerSaved && Access.CanSee(Session.Me, view.Caller))
             {
                 <button class="link" @onclick="() => Session.Show(Screen.Contact, view.Caller.Id)">Open contact</button>
@@ -34,25 +34,26 @@
             @if (c.ClosedAt is { } closedAt) { <dt>Closed</dt><dd>@closedAt.ToLocalTime().ToString("ddd MMM d, h:mm tt") by @Session.StaffName(c.ClosedBy ?? Guid.Empty)</dd> }
         </dl>
 
-        <button class="link" @onclick="() => editing = !editing">@(editing ? "Hide changes" : "Change who it's for, importance, location")</button>
+        <button class="link" @onclick="() => editing = !editing">@(editing ? "Hide who it's for, importance, location" : "Change who it's for, importance, location")</button>
         @if (editing)
         {
+        @* each change saves on its own, like notes and status do; no Save button to hunt for *@
         <div class="edit">
             <div class="field">
                 <span class="field-label">Asked for</span>
-                <PeoplePicker @bind-Selected="requested" DepartmentId="c.DepartmentId" />
+                <PeoplePicker @bind-Selected="requested" @bind-Selected:after="SaveChanges" DepartmentId="c.DepartmentId" />
             </div>
             <label>Service location
-                <select @bind="locationId">
+                <select @bind="locationId" @bind:after="SaveChanges">
                     <option value="@Guid.Empty">—</option>
                     @foreach (var l in Session.Locations.Where(l => !l.Retired || l.Id == c.ServiceLocationId)) { <option value="@l.Id">@l.Name</option> }
                 </select>
             </label>
             <div class="row flags">
-                <label class="check"><input type="checkbox" @bind="important" /> High importance</label>
-                <label class="check"><input type="checkbox" @bind="voicemail" /> From voicemail</label>
+                <label class="check"><input type="checkbox" @bind="important" @bind:after="SaveChanges" /> High importance</label>
+                <label class="check"><input type="checkbox" @bind="voicemail" @bind:after="SaveChanges" /> From voicemail</label>
             </div>
-            <button @onclick="SaveChanges">Save changes</button>
+            <p class="save-state @(saveState == "Saved" ? "ok" : "")" aria-live="polite">@(saveState ?? "Changes here save as you make them.")</p>
         </div>
         }
         @if (c.RequestedStaffIds.Count > 0 && !editing) { <p class="note">For @string.Join(", ", c.RequestedStaffIds.Select(Session.StaffName))@(c.ServiceLocationId is not null ? $" · {Session.LocationName(c.ServiceLocationId)}" : "")</p> }
@@ -182,9 +183,17 @@
 
     private Task Move(CallStatus s) => Run(() => Session.Store.MoveCallAsync(Session.Me, CallId, s));
 
-    private Task SaveChanges() => Run(async () =>
+    private string? saveState;
+
+    private async Task SaveChanges()
     {
-        await Session.Store.UpdateCallAsync(Session.Me, CallId, requested, important, voicemail,
-            locationId == Guid.Empty ? null : locationId);
-    });
+        saveState = "Saving…";
+        StateHasChanged();
+        await Run(async () =>
+        {
+            await Session.Store.UpdateCallAsync(Session.Me, CallId, requested, important, voicemail,
+                locationId == Guid.Empty ? null : locationId);
+        });
+        saveState = error is null ? "Saved" : "Not saved: see the message below.";
+    }
 }

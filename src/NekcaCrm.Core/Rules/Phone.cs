@@ -16,4 +16,13 @@ public static class Phone
     /// <summary>"(802) 555-0142" for a valid number, otherwise the text as given.</summary>
     public static string Format(string? text) =>
         Normalize(text) is { } d ? $"({d[..3]}) {d[3..6]}-{d[6..]}" : text ?? "";
+
+    /// <summary>"+18025550142" (E.164) for a valid US number, otherwise null.</summary>
+    public static string? E164(string? text) => Normalize(text) is { } d ? "+1" + d : null;
+
+    /// <summary>
+    /// A link that starts a Teams phone call to the number ("4:" marks a phone number rather than a Teams user); null if
+    /// it isn't a valid number. The app hands msteams: links to Windows, which opens Teams.
+    /// </summary>
+    public static string? TeamsCallLink(string? text) => E164(text) is { } e ? $"msteams:/l/call/0/0?users=4:{e}" : null;
 }

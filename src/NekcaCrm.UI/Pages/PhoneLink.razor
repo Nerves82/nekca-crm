@@ -1,0 +1,12 @@
+@* A phone number with a "Call" button that starts the call in Teams (msteams: link; the desktop app hands it to Windows). *@
+<span class="phone-link">
+    @Phone.Format(Number)
+    @if (Phone.TeamsCallLink(Number) is { } link)
+    {
+        <a class="call-btn" href="@link" title="Call @Phone.Format(Number) with Teams" @onclick:stopPropagation="true">📞 Call</a>
+    }
+</span>
+
+@code {
+    [Parameter] public string? Number { get; set; }
+}
