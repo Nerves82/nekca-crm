@@ -222,3 +222,13 @@ table.list tr.picked td { background: var(--soft); }
 .call-btn:hover { background: var(--accent); color: #fff; }
 .save-state { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
 .save-state.ok { color: var(--good, #1f5a32); }
+.side-panel .panel-tools { display: flex; gap: 14px; align-items: center; }
+.side-panel:focus { outline: none; }
+.panel-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 40; }
+.side-panel.floating { position: fixed; z-index: 41; top: 5vh; left: 50%; transform: translateX(-50%); width: min(1100px, calc(100vw - 32px)); max-height: 90vh; padding: 20px 28px; box-shadow: 0 20px 60px rgba(0,0,0,.3); font-size: 15px; }
+.side-panel.floating h2 { font-size: 1.4rem; }
+.side-panel.floating .panel-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; align-items: start; }
+.side-panel.floating .col-side h3:first-child { margin-top: 0; }
+.side-panel.floating .reason-big { font-size: 1.25rem; }
+.side-panel.floating textarea { min-height: 90px; }
+@media (max-width: 760px) { .side-panel.floating .panel-body { grid-template-columns: 1fr; } }

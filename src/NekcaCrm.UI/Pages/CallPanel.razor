@@ -1,6 +1,7 @@
 @inject CrmSession Session
 
-<aside class="side-panel" aria-label="Call details">
+@if (Session.CallPanelExpanded) { <div class="panel-backdrop" @onclick="ToggleExpanded" title="Back to the side panel"></div> }
+<aside class="side-panel @(Session.CallPanelExpanded ? "floating" : "")" aria-label="Call details" tabindex="-1" @ref="panelEl" @onkeydown="OnKey">
     @if (view is null)
     {
         <header><h2>Call</h2><button class="link" @onclick="Close">Close</button></header>
@@ -11,8 +12,13 @@
         var c = view.Call;
         <header>
             <h2>Call #@c.Number</h2>
-            <button class="link" @onclick="Close">Close</button>
+            <span class="panel-tools">
+                <button class="link expand" @onclick="ToggleExpanded" title="@(Session.CallPanelExpanded ? "Back to the side panel (Esc)" : "Open in a large view")">@(Session.CallPanelExpanded ? "⤡ Side panel" : "⤢ Expand")</button>
+                <button class="link" @onclick="Close">Close</button>
+            </span>
         </header>
+        <div class="panel-body">
+        <div class="col-main">
         <div class="status-row">
             <span class="status @CallRules.Lane(c.Status).ToString().ToLowerInvariant()">@Session.StatusText(c)</span>
             @if (c.HighImportance) { <span class="status important">High importance</span> }
@@ -58,6 +64,8 @@
         }
         @if (c.RequestedStaffIds.Count > 0 && !editing) { <p class="note">For @string.Join(", ", c.RequestedStaffIds.Select(Session.StaffName))@(c.ServiceLocationId is not null ? $" · {Session.LocationName(c.ServiceLocationId)}" : "")</p> }
 
+        </div>
+        <div class="col-side">
         <h3>Follow-up notes</h3>
         @if (c.Notes.Count == 0) { <p class="note">None yet.</p> }
         <ol class="events">
@@ -110,6 +118,8 @@
                 }
             </ul>
         }
+        </div>
+        </div>
     }
 </aside>
 
@@ -119,6 +129,27 @@
     [Parameter] public EventCallback Close { get; set; }
 
     private CallView? view;
+    private ElementReference panelEl;
+    private bool focusPanel;
+
+    /// <summary>The large floating view: kept for the next call opened (until the window closes).</summary>
+    private void ToggleExpanded()
+    {
+        Session.CallPanelExpanded = !Session.CallPanelExpanded;
+        focusPanel = Session.CallPanelExpanded;
+    }
+
+    private void OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape" && Session.CallPanelExpanded) Session.CallPanelExpanded = false;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!focusPanel && !(firstRender && Session.CallPanelExpanded)) return;
+        focusPanel = false;
+        try { await panelEl.FocusAsync(); } catch (InvalidOperationException) { }
+    }
     private IReadOnlyList<Call> earlier = [];
     private string note = "";
     private string? error;
