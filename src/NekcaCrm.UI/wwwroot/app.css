@@ -35,7 +35,10 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button.link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; }
 button.back { margin-top: 8px; }
 input, select, textarea { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--fg); width: 100%; }
-input[type=checkbox] { width: auto; }
+input[type=checkbox], input[type=radio] { width: auto; }
+fieldset.choice label.check { display: flex !important; margin: 6px 0 !important; }
+fieldset.choice label.check input { margin-top: 0; }
+fieldset.choice .note { margin: 0 0 8px 26px; font-size: 13px; }
 .search { margin: 8px 0 16px; padding: 10px 12px; }
 .note { color: var(--muted); }
 .problem { color: var(--bad); }

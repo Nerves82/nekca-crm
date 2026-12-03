@@ -50,7 +50,7 @@ public sealed class CallListHosting : ICallListSettingsStore
     /// </summary>
     private InteractiveBrowserCredential SignIn(CallListSettings s)
     {
-        var key = $"{s.ClientId}|{s.TenantId}";
+        var key = $"{s.SignInClientId}|{s.TenantId}";
         if (credential is not null && credentialFor == key) return credential;
         AuthenticationRecord? record = null;
         try
@@ -59,14 +59,14 @@ public sealed class CallListHosting : ICallListSettingsStore
             {
                 using var stream = File.OpenRead(accountFile);
                 record = AuthenticationRecord.Deserialize(stream);
-                if (!string.Equals(record.ClientId, s.ClientId, StringComparison.OrdinalIgnoreCase)) record = null;
+                if (!string.Equals(record.ClientId, s.SignInClientId, StringComparison.OrdinalIgnoreCase)) record = null;
             }
         }
         catch (Exception ex) { StartupLog.Write("The remembered Microsoft account couldn't be read; signing in again", ex); }
 
         var browser = new InteractiveBrowserCredential(new InteractiveBrowserCredentialOptions
         {
-            ClientId = s.ClientId,
+            ClientId = s.SignInClientId,
             TenantId = s.TenantId,
             RedirectUri = new Uri("http://localhost"),
             TokenCachePersistenceOptions = new TokenCachePersistenceOptions { Name = "NekcaCrm" },

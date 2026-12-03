@@ -189,11 +189,37 @@ public class CallListTests
     public void Settings_problems()
     {
         Assert.Empty(new CallListSettings().Problems());
-        var bad = new CallListSettings { UseList = true, SiteUrl = "http://example.com", ClientId = "nope" }.Problems().ToList();
+        var bad = new CallListSettings { UseList = true, UseOwnApp = true, SiteUrl = "http://example.com", ClientId = "nope" }.Problems().ToList();
         Assert.Equal(2, bad.Count);
         Assert.Contains("sharing link", new CallListSettings { UseList = true, SiteUrl = "https://contoso-my.sharepoint.com/:l:/g/personal/pat/abc", ClientId = Guid.NewGuid().ToString() }.Problems().Single());
         Assert.Empty(new CallListSettings { UseList = true, SiteUrl = "https://contoso.sharepoint.com/sites/A", ClientId = Guid.NewGuid().ToString() }.Problems());
-        Assert.Contains("https://graph.microsoft.com/Sites.Selected", new CallListSettings().Scopes);
+        Assert.Contains("https://graph.microsoft.com/Sites.Selected", new CallListSettings { UseOwnApp = true }.Scopes);
+    }
+
+    [Fact]
+    public void Microsofts_sign_in_app_needs_no_app_registration()
+    {
+        var s = new CallListSettings { UseList = true, SiteUrl = "https://contoso.sharepoint.com/sites/A" };
+        Assert.Empty(s.Problems());
+        Assert.Equal(CallListSettings.MicrosoftGraphToolsClientId, s.SignInClientId);
+        // there is no site grant without NEKCA's own app, so Sites.Selected would see nothing
+        Assert.Contains("https://graph.microsoft.com/Sites.ReadWrite.All", (s with { SitesPermission = "Sites.Selected" }).Scopes);
+        var own = s with { UseOwnApp = true, ClientId = " 11111111-2222-3333-4444-555555555555 " };
+        Assert.Equal("11111111-2222-3333-4444-555555555555", own.SignInClientId);
+        Assert.Contains("app registration", (s with { UseOwnApp = true }).Problems().Single());
+    }
+
+    [Theory]
+    [InlineData("AADSTS65001: The user or administrator has not consented to use the application", "administrator to approve")]
+    [InlineData("AADSTS90094: The grant requires admin permission.", "administrator to approve")]
+    [InlineData("AADSTS53003: Access has been blocked by Conditional Access policies.", "sign-in rules")]
+    [InlineData("AADSTS700016: Application with identifier 'x' was not found", "app ID")]
+    [InlineData("The operation was canceled.", "closed before")]
+    [InlineData("Something else went wrong", "didn't finish")]
+    public void Sign_in_failures_are_explained(string message, string expected)
+    {
+        var ex = new InvalidOperationException("Authentication failed", new Exception(message));
+        Assert.Contains(expected, CallListSettings.SignInProblem(ex));
     }
 
     [Fact]
