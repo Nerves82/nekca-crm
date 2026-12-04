@@ -39,6 +39,9 @@ public class CallListTests
         var mine = Guid.NewGuid().ToString();
         var again = JsonSerializer.Deserialize<CallListSettings>(JsonSerializer.Serialize(s with { MyDepartments = [mine] }))!;
         Assert.Equal([mine], again.MyDepartments);
+        Assert.Empty(s.MyLocations);
+        var here = JsonSerializer.Deserialize<CallListSettings>(JsonSerializer.Serialize(s with { MyLocations = [mine] }))!;
+        Assert.Equal([mine], here.MyLocations);
     }
 
     [Fact]

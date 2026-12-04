@@ -106,6 +106,7 @@ public static class CallRules
         if (f.OpenOnly && c.IsClosed) return false;
         if (!InWindow(c, f.Since)) return false;
         if (f.MyDepartments && !me.GroupIds.Contains(c.DepartmentId)) return false;
+        if (f.MyLocations && !(c.ServiceLocationId is { } mine && me.LocationIds.Contains(mine))) return false;
         if (f.DepartmentId is { } d && c.DepartmentId != d) return false;
         if (f.ServiceLocationId is { } l && c.ServiceLocationId != l) return false;
         if (c.IsClosed && (c.ClosedAt ?? c.ReceivedAt) < now.AddDays(-f.ClosedDays)) return false;

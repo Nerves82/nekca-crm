@@ -62,11 +62,11 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Cor
         Locations = await Store.GetServiceLocationsAsync();
         Board = await Store.GetBoardSettingsAsync();
         StatusChoices = await LoadStatusChoicesAsync();
-        Me = Staff.FirstOrDefault() ?? new StaffMember { Name = "Nobody" };
+        Me = (Staff.FirstOrDefault() ?? new StaffMember { Name = "Nobody" }) with { LocationIds = SavedMyLocations() };
         if (Store is ISignedInStore signedIn && await signedIn.GetSignedInAsync() is { } person)
         {
             // the Microsoft List trial: you are who you signed in as
-            Me = person with { GroupIds = SavedMyDepartments() };
+            Me = person with { GroupIds = SavedMyDepartments(), LocationIds = SavedMyLocations() };
             SignedIn = true;
             CallFilter = new() { MyDepartments = false };
         }
@@ -76,7 +76,7 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Cor
     /// <summary>Until sign-in exists, the preview lets you act as any fake staff member to see what they'd see.</summary>
     public void ActAs(Guid staffId)
     {
-        Me = Staff.FirstOrDefault(s => s.Id == staffId) ?? Me;
+        Me = (Staff.FirstOrDefault(s => s.Id == staffId) ?? Me) with { LocationIds = Me.LocationIds };
         LastDepartmentId = null;
         CallFilter = new() { MyDepartments = !(Me.IsAdmin || Me.SeesAllCalls) };
         if (Screen is Screen.Contact or Screen.EditContact) Show(Screen.Contacts);
@@ -169,6 +169,35 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Cor
             catch (IOException) { /* kept for this session anyway */ }
         }
         Notify();
+    }
+
+    /// <summary>The service locations this computer's person said they work at (only those that still exist).</summary>
+    private HashSet<Guid> SavedMyLocations() =>
+        (LoadPrefs()?.MyLocations ?? []).Select(x => Guid.TryParse(x, out var g) ? g : Guid.Empty)
+            .Where(g => Locations.Any(x => x.Id == g)).ToHashSet();
+
+    /// <summary>"My location": each person picks theirs (saved on this computer when it can be; for this window otherwise).</summary>
+    public void SetMyLocations(IEnumerable<Guid> ids)
+    {
+        var set = ids.ToHashSet();
+        Me = Me with { LocationIds = set };
+        if (prefs is not null)
+        {
+            try
+            {
+                prefs.Save(prefs.Load() with { MyLocations = set.Select(g => g.ToString()).ToList() });
+                cachedPrefs = null;
+            }
+            catch (IOException) { /* kept for this session anyway */ }
+        }
+        Notify();
+    }
+
+    /// <summary>Each service location gets its own pill color (solid, so it never looks like a department).</summary>
+    public string LocColor(Guid? id)
+    {
+        var i = id is { } l ? Locations.ToList().FindIndex(x => x.Id == l) : -1;
+        return i < 0 ? "loc-none" : $"loc-c{i % 8}";
     }
 
     /// <summary>Each department gets its own pill color (by its place in the department list), the same everywhere.</summary>
