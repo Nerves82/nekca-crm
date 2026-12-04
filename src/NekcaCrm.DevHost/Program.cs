@@ -1,4 +1,5 @@
 using NekcaCrm.Core;
+using NekcaCrm.Core.CallExtras;
 using NekcaCrm.Core.Lists;
 using NekcaCrm.Core.Storage;
 using NekcaCrm.Core.TestData;
@@ -15,8 +16,9 @@ var listSettings = new PreviewListSettings(data, fakeList);
 builder.Services.AddSingleton<ICallListSettingsStore>(listSettings);
 builder.Services.AddSingleton<ICrmStore>(fakeList
     ? new ListCallStore(new InMemoryCrmStore(TimeProvider.System, data with { Calls = [] }), listSettings.Connect(listSettings.Load()), listSettings.Load(), TimeProvider.System, listSettings,
-        listSettings.Load().UseExtras ? listSettings.Connect(listSettings.Load().ForExtras()) : null)
+        listSettings.Load().UseExtras ? new InMemoryCallExtrasStore { Delay = TimeSpan.FromSeconds(0.5) } : null)
     : new InMemoryCrmStore(TimeProvider.System, data));
+builder.Services.AddSingleton<ICallExtrasDatabase>(new PreviewCallExtrasDatabase());
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(new HostInfo("preview"));
 builder.Services.AddScoped<CrmSession>();
@@ -34,24 +36,16 @@ sealed class PreviewListSettings(FakeCrmData data, bool useList) : ICallListSett
     private CallListSettings settings = new()
     {
         UseList = useList, SiteUrl = "https://example.sharepoint.com/sites/FrontDesk", ListName = "Phone Log TEST",
-        // NEKCA_CRM_FAKE_EXTRAS=1: with a pretend extras List beside the phone log
-        ExtrasListName = Environment.GetEnvironmentVariable("NEKCA_CRM_FAKE_EXTRAS") == "1" ? "Phone Log Extras" : "",
+        // NEKCA_CRM_FAKE_EXTRAS=1: later notes, appointments and reminders in a pretend database (in memory)
+        ExtrasServer = Environment.GetEnvironmentVariable("NEKCA_CRM_FAKE_EXTRAS") == "1" ? "example-dev-server" : "",
+        ExtrasDatabase = Environment.GetEnvironmentVariable("NEKCA_CRM_FAKE_EXTRAS") == "1" ? "example_dev" : "",
     };
-    private FakeListClient? extras;
-    private FakeListClient ExtrasList()
-    {
-        var x = FakeListClient.Extras(TimeProvider.System, data);
-        x.WriteDelay = TimeSpan.FromSeconds(1);
-        return x;
-    }
 
     public CallListSettings Load() => settings;
     public void Save(CallListSettings s) => settings = s;
     // writes take as long as Microsoft 365's do, so the preview shows what staff will feel
     public IListClient Connect(CallListSettings s)
     {
-        if (s.ListName == "Phone Log Extras")
-            return extras ??= ExtrasList();
         var list = new FakeListClient(TimeProvider.System, data) { WriteDelay = TimeSpan.FromSeconds(1.5), FullReadDelay = TimeSpan.FromSeconds(6) }.WithOldRows(TimeProvider.System.GetLocalNow());
         // NEKCA_CRM_FAKE_ROWS=15000: a long-running phone log (made-up rows over the last 400 days), to check speed
         if (int.TryParse(Environment.GetEnvironmentVariable("NEKCA_CRM_FAKE_ROWS"), out var rows) && rows > 0)
@@ -84,4 +78,12 @@ sealed class PreviewListSettings(FakeCrmData data, bool useList) : ICallListSett
         }
         return list;
     }
+}
+
+/// <summary>The preview has no database: Test and Set up answer as a ready one would.</summary>
+sealed class PreviewCallExtrasDatabase : ICallExtrasDatabase
+{
+    public Task<CallExtrasDatabaseCheck> CheckAsync(string server, string database, CancellationToken ct = default) =>
+        Task.FromResult(new CallExtrasDatabaseCheck(true, 1, 1, "Preview: there's no real database here; the call extras are kept in memory.", "Robin Frontdesk (preview)"));
+    public Task<CallExtrasDatabaseCheck> SetUpAsync(string server, string database, CancellationToken ct = default) => CheckAsync(server, database, ct);
 }

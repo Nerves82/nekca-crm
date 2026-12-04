@@ -282,7 +282,7 @@
 
     private string? saveState;
     private bool makingAppointment, settingReminder;
-    /// <summary>Reminders live in the extras List (shared), not on this computer.</summary>
+    /// <summary>Reminders live in the call extras database (shared), not on this computer.</summary>
     private bool SharedReminders => Session.Store is NekcaCrm.Core.Lists.ListCallStore { UsesExtras: true };
 
     private Task SaveReminder(Reminder? r) => Run(async () =>

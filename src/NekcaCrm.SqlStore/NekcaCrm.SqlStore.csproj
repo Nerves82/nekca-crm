@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The app's own data in Azure SQL (DEV for now), reached with each person's Microsoft (Entra) sign-in. Starts with
+       call extras: later notes, appointments and reminders on the phone log's calls, in the calllog schema of the
+       database Fuel Intake uses. No Windows-only code, so it also runs in Linux CI against a SQL Server container. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>NekcaCrm.SqlStore</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.4" />
+    <!-- SqlClient 6.1 pulls Pkcs 9.0.11, which has known advisories; use the patched .NET 10 one -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
+    <PackageReference Include="Azure.Identity" Version="1.19.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NekcaCrm.Core\NekcaCrm.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Schema\*.sql" />
+  </ItemGroup>
+
+</Project>

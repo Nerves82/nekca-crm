@@ -121,23 +121,6 @@ public sealed class FakeListClient : IListClient
         }
     }
 
-    /// <summary>A pretend, empty extras List (see <see cref="CallExtrasMap"/>), set up as Steve is asked to.</summary>
-    public static FakeListClient Extras(TimeProvider clock, FakeCrmData data)
-    {
-        var x = new FakeListClient(clock, data, calls: 0);
-        x.Columns.Clear();
-        x.Columns.AddRange(
-        [
-            new("Title", "Title", ListColumnType.Text) { MaxLength = 255 },
-            new("CallItemId", "Call item ID", ListColumnType.Number),
-            new("FollowUpNotes", "Follow-up notes", ListColumnType.Note),
-            new("Appointment", "Appointment", ListColumnType.Text) { MaxLength = 255 },
-            new("Reminders", "Reminders", ListColumnType.Note),
-            new("Modified", "Modified", ListColumnType.DateTime, [], false, true),
-        ]);
-        return x;
-    }
-
     /// <summary>
     /// Old made-up rows like a long-running phone log has: months back, one with a department that's no longer a choice,
     /// one with none. For the preview and tests of the board's history window.

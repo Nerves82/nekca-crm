@@ -311,10 +311,13 @@ public sealed partial class CallListMap
     public static string FormatNote(DateTimeOffset at, string who, string text) =>
         $"{at.ToLocalTime().ToString("MMM d h:mm tt", CultureInfo.InvariantCulture)} · {who}: {text.ReplaceLineEndings(" ").Trim()}";
 
-    /// <summary>Notes kept in the extras List (one per line, same format as "Additional Follow Up").</summary>
-    public IEnumerable<CallNote> ExtraNotes(int itemId, string text, DateTimeOffset received) => ParseAdditional(itemId, text, received, "x");
+    /// <summary>The staff member who wrote a note kept in the app's database (by email, then name).</summary>
+    public Guid StaffIdFor(string name, string? email) =>
+        (email is not null ? Staff.FirstOrDefault(s => Same(s.Email, email)) : null)?.Id
+        ?? Staff.FirstOrDefault(s => Same(s.Name, name))?.Id
+        ?? StableId("name", name.Trim());
 
-    private IEnumerable<CallNote> ParseAdditional(int itemId, string text, DateTimeOffset received, string idPrefix = "")
+    private IEnumerable<CallNote> ParseAdditional(int itemId, string text, DateTimeOffset received)
     {
         if (text.Length == 0) yield break;
         var i = 1;
@@ -335,7 +338,7 @@ public sealed partial class CallListMap
             else if (pending.Count > 0) pending[^1].Text.Append(' ').Append(line);
             else pending.Add((received, Guid.Empty, new StringBuilder(line)));
         }
-        foreach (var p in pending) yield return new CallNote(StableId("note", $"{itemId}/{idPrefix}{i++}"), p.By, p.At, p.Text.ToString());
+        foreach (var p in pending) yield return new CallNote(StableId("note", $"{itemId}/{i++}"), p.By, p.At, p.Text.ToString());
     }
 
     /// <summary>The note line has no year: use the one that puts it closest after the call came in.</summary>

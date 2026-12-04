@@ -41,7 +41,7 @@
         if (s.LoadingHistory) return "Last month loaded · getting older calls…";
         var when = s.LastSynced is { } t ? Ago(t) : null;
         if (s.Problem is not null) return when is null ? "Can't reach the List" : $"Can't reach the List · last synced {when}";
-        if (Extras is not null) return "Extras List has a problem (hover for details)";
+        if (Extras is not null) return "Call extras database: problem (hover for details)";
         return when is null ? "Not synced yet" : $"Synced {when}";
     }
 
