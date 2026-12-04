@@ -113,14 +113,23 @@ Indexed columns > Create a new index > Created). If it can't, the app reads ever
 
 ## Reminders (Dec 4)
 
-"🔔 Remind me" on a call sets a reminder for yourself (quick times or any time, plus an optional "what to check"). Like
-appointments, it's one line at the top of **Additional Follow Up**, one per person:
-
-```
-[REMIND 2026-12-05 09:00 | Lee Sample | Check the deposit came in]
-```
+"🔔 Remind me" on a call sets a reminder for yourself (quick times or any time, plus an optional "what to check").
+NEKCA's phone log has **Additional Follow Up** as a single line of text (255 characters) and the column can't be
+changed, so reminders are kept **on this computer**, in `call-list.json` under the app's folder, by List row and
+person. They are personal: other people don't see them, and they don't follow you to another computer.
 
 While the call is open, a reminder keeps it on your board whatever its age, with a 🔔 on the card. Once it's due, the
 card is outlined, it comes first in its lane, and a banner on every page says so ("Show them" opens your reminders).
-"✓ Done" removes the line; "Later" moves it. Closing the call ends the reminder (the line stays, harmless). Removing the
-line in Lists removes the reminder.
+"✓ Done" removes it; "Later" moves it. Closing the call ends the reminder.
+
+Older `[REMIND yyyy-MM-dd HH:mm | Name | note]` lines in a multi-line Additional Follow Up are still read.
+
+## One-line Additional Follow Up (Dec 4)
+
+When **Additional Follow Up** is a single line of text, the appointment and the later follow-up notes share that line,
+separated by ` ¦ `, for example:
+
+    [APPT 2026-12-05 10:00 60m | North] ¦ Called back, left message ¦ Spoke with caller
+
+If a note or appointment would take it past the column's limit (255 characters), the app says the column is full and
+saves nothing; shorten what's there in Lists. Line breaks typed in Lists are read as separators too.

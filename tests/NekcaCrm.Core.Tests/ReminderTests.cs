@@ -151,19 +151,78 @@ public class AdditionalFollowUpColumnTests
         ex = await Assert.ThrowsAsync<CrmException>(() => choice.Store.SetAppointmentAsync(choice.Me, choice.Call.Id, new Appointment(Soon.Due, 30)));
         Assert.Contains("is choice", ex.Message);
 
-        // a single line of text can take one short line, not a second line under existing text
-        var single = await Make(c => c with { Type = ListColumnType.Text, MaxLength = 255 });
-        var v = await single.Store.SetReminderAsync(single.Me, single.Call.Id, Soon);
-        Assert.Single(v.Call.Reminders);
-        ex = await Assert.ThrowsAsync<CrmException>(() => single.Store.SetAppointmentAsync(single.Me, single.Call.Id, new Appointment(Soon.Due, 30)));
-        Assert.Contains("single line of text, 255 characters", ex.Message);
-        // later follow-up notes go in the same column, so they say the same
+        // later follow-up notes on a column that can't take them (e.g. append-only) say the same
         var noted = await Record.ExceptionAsync(async () =>
         {
-            await single.Store.AddCallNoteAsync(single.Me, single.Call.Id, "First try");
-            await single.Store.AddCallNoteAsync(single.Me, single.Call.Id, "Second try");
+            await append.Store.AddCallNoteAsync(append.Me, append.Call.Id, "First try");
+            await append.Store.AddCallNoteAsync(append.Me, append.Call.Id, "Second try");
         });
         Assert.Contains("Multiple lines of text", Assert.IsType<CrmException>(noted).Message);
+    }
+
+    private sealed class Prefs : ICallListSettingsStore
+    {
+        public CallListSettings Saved { get; private set; } = new();
+        public CallListSettings Load() => Saved;
+        public void Save(CallListSettings settings) => Saved = settings;
+        public IListClient Connect(CallListSettings settings) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task On_a_single_line_column_appointments_and_notes_share_the_line_and_reminders_stay_on_this_computer()
+    {
+        var data = FakeCrmData.Generate(Now);
+        var clock = new FixedClock(Now);
+        var list = new FakeListClient(clock, data) { CanFilterRecent = false };
+        var i = list.Columns.FindIndex(c => c.Name == Col);
+        list.Columns[i] = list.Columns[i] with { Type = ListColumnType.Text, MaxLength = 255 };
+        var prefs = new Prefs();
+        var settings = new CallListSettings { UseList = true, ListName = "Phone Log TEST" };
+        var store = new ListCallStore(new InMemoryCrmStore(clock, data with { Calls = [] }), list, settings, clock, prefs);
+        var me = (await store.GetSignedInAsync())!;
+        var call = (await store.GetBoardAsync(me, new CallFilter { ClosedDays = 30 })).First(v => !v.Call.IsClosed).Call;
+        var itemId = CallListMap.ItemId(call)!.Value;
+        string Additional() => (string)(list.Items.Single(x => x.Id == itemId).Fields.GetValueOrDefault(Col) ?? "");
+
+        // reminder: kept on this computer, the List isn't touched
+        var before = Additional();
+        var v = await store.SetReminderAsync(me, call.Id, Soon);
+        Assert.Equal(before, Additional());
+        Assert.Equal(me.Name, Assert.Single(v.Call.Reminders).For);
+        Assert.Equal(itemId, Assert.Single(prefs.Saved.Reminders).ItemId);
+        Assert.Single((await store.GetBoardAsync(me, new CallFilter { ClosedDays = 30 })).Single(x => x.Call.Id == call.Id).Call.Reminders);
+        // a fresh start on the same computer still has it
+        var again = new ListCallStore(new InMemoryCrmStore(clock, data with { Calls = [] }), new FakeListClient(clock, data) { CanFilterRecent = false }, settings, clock, prefs);
+        var meAgain = (await again.GetSignedInAsync())!;
+        Assert.Single((await again.GetBoardAsync(meAgain, new CallFilter { ClosedDays = 30 })).Single(x => x.Call.Id == call.Id).Call.Reminders);
+        v = await store.SetReminderAsync(me, call.Id, null);
+        Assert.Empty(v.Call.Reminders);
+        Assert.Empty(prefs.Saved.Reminders);
+
+        // an older reminder line of mine in the List goes when I mark it done
+        list.EditInLists(itemId, Col, ReminderTag.Format(new Reminder(Soon.Due, me.Name, "Old one")));
+        await store.RefreshAsync();
+        Assert.Equal("Old one", Assert.Single((await store.GetBoardAsync(me, new CallFilter { ClosedDays = 30 })).Single(x => x.Call.Id == call.Id).Call.Reminders).Note);
+        v = await store.SetReminderAsync(me, call.Id, Soon);
+        Assert.Equal("Check in", Assert.Single(v.Call.Reminders).Note);
+        v = await store.SetReminderAsync(me, call.Id, null);
+        Assert.Empty(v.Call.Reminders);
+        Assert.DoesNotContain("REMIND", Additional());
+
+        // appointment and notes on one line, no line breaks
+        v = await store.SetAppointmentAsync(me, call.Id, new Appointment(Soon.Due, 30));
+        Assert.NotNull(v.Call.Appointment);
+        await store.AddCallNoteAsync(me, call.Id, "First try");
+        v = await store.AddCallNoteAsync(me, call.Id, "Second try");
+        Assert.DoesNotContain('\n', Additional());
+        Assert.Contains(" ¦ ", Additional());
+        Assert.NotNull(v.Call.Appointment);
+        Assert.Contains(v.Call.Notes, n => n.Text.Contains("Second try"));
+
+        // full: a plain message
+        var ex = await Assert.ThrowsAsync<CrmException>(() => store.AddCallNoteAsync(me, call.Id, new string('x', 250)));
+        Assert.Contains("is full", ex.Message);
+        Assert.Contains("255", ex.Message);
     }
 
     [Fact]

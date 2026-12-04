@@ -11,7 +11,10 @@ namespace NekcaCrm.Core.Lists;
 /// Callers are the List's "Name of Caller" / "Caller Phone Number" / "Town of Caller"; a caller whose number matches a
 /// saved contact is shown as that contact.
 /// </summary>
-public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSettings settings, TimeProvider clock) : ICrmStore, ISignedInStore, IListStatuses
+/// <param name="prefs">This computer's settings, where reminders are kept (the List has no room for them). Without it
+/// (tests), reminders go in the List's "Additional Follow Up" when that column can hold them.</param>
+public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSettings settings, TimeProvider clock, ICallListSettingsStore? prefs = null)
+    : ICrmStore, ISignedInStore, IListStatuses
 {
     /// <summary>How old the copy of the List may be before the board fetches changes again.</summary>
     public static readonly TimeSpan RefreshAfter = TimeSpan.FromSeconds(10);
@@ -221,6 +224,12 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
             v = m.Read(item);
             reads[item.Id] = (item, m, v);
         }
+        if (LocalReminders().TryGetValue(item.Id, out var here))
+        {
+            // this computer's reminders win over a List line for the same person
+            var fromList = v.Call.Reminders.Where(l => !here.Any(h => string.Equals(h.For, l.For, StringComparison.OrdinalIgnoreCase)));
+            v = v with { Call = v.Call with { Reminders = [.. fromList, .. here] } };
+        }
         var match = v.Caller.Phone is { } p ? saved.GetValueOrDefault(p) : null;
         return match is null ? v with { CallerSaved = false } : new CallView(v.Call with { ContactId = match.Id }, match, true);
     }
@@ -400,8 +409,34 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
     public Task<CallView> SetReminderAsync(StaffMember me, Guid callId, Reminder? reminder) => Locked(async () =>
     {
         var (m, _, itemId) = await RequireAsync(me, callId);
-        return await SaveAsync(me, itemId, m.ReminderFields(items[itemId], me.Name, reminder));
+        if (prefs is null) return await SaveAsync(me, itemId, m.ReminderFields(items[itemId], me.Name, reminder));
+        // kept on this computer
+        var all = prefs.Load();
+        var kept = all.Reminders.Where(x => !(x.ItemId == itemId && string.Equals(x.For, me.Name, StringComparison.OrdinalIgnoreCase))).ToList();
+        if (reminder is not null) kept.Add(new SavedReminder(itemId, reminder.Due, me.Name, reminder.Note));
+        try { prefs.Save(all with { Reminders = kept }); }
+        catch (IOException ex) { throw new CrmException($"Couldn't save the reminder on this computer: {ex.Message}"); }
+        local = null;
+        // an older reminder line of mine in the List would come back after "Done": take it out (best effort)
+        if (m.Read(items[itemId]).Call.Reminders.Any(x => x.IsFor(me)))
+        {
+            try { return await SaveAsync(me, itemId, m.ReminderFields(items[itemId], me.Name, null)); }
+            catch (CrmException) { /* the List can't be changed; this computer's reminder still wins */ }
+        }
+        return View(m, items[itemId], await SavedContactsAsync(me));
     });
+
+    private Dictionary<int, List<Reminder>>? local;
+
+    /// <summary>This computer's reminders by List row (read once, again after a change).</summary>
+    private Dictionary<int, List<Reminder>> LocalReminders()
+    {
+        if (local is not null) return local;
+        IReadOnlyList<SavedReminder> saved;
+        try { saved = prefs?.Load().Reminders ?? []; }
+        catch (IOException) { saved = []; }
+        return local = saved.GroupBy(x => x.ItemId).ToDictionary(g => g.Key, g => g.Select(x => new Reminder(x.Due, x.For, x.Note)).ToList());
+    }
 
     public Task<CallView> SetAppointmentAsync(StaffMember me, Guid callId, Appointment? appointment) => Locked(async () =>
     {

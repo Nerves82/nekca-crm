@@ -20,8 +20,12 @@ public sealed record Appointment(DateTime Start, int Minutes, string Where = "",
 /// </summary>
 public static partial class AppointmentTag
 {
-    [GeneratedRegex(@"^\s*\[APPT (?<date>\d{4}-\d{2}-\d{2}) (?<time>\d{1,2}:\d{2}) (?<min>\d{1,4})m(?<rest>[^\]]*)\]\s*$", RegexOptions.IgnoreCase)]
-    private static partial Regex Line();
+    // found anywhere in the text: on its own line in a multi-line column, or at the start of a single-line one
+    [GeneratedRegex(@"\[APPT (?<date>\d{4}-\d{2}-\d{2}) (?<time>\d{1,2}:\d{2}) (?<min>\d{1,4})m(?<rest>[^\]]*)\]", RegexOptions.IgnoreCase)]
+    private static partial Regex Tag();
+
+    /// <summary>What separates entries in a single line of text (a List column that can't hold line breaks).</summary>
+    public const string OneLineSeparator = " ¦ ";
 
     public static string Format(Appointment a)
     {
@@ -34,16 +38,14 @@ public static partial class AppointmentTag
     }
 
     /// <summary>True for the appointment line (so note parsing can skip it).</summary>
-    public static bool IsTag(string line) => Line().IsMatch(line);
+    public static bool IsTag(string line) => Tag().Match(line) is { Success: true } m && m.Value.Length == line.Trim().Length;
 
     /// <summary>The appointment in a field's text, or null. The first tag wins if someone typed two.</summary>
     public static Appointment? Parse(string? text)
     {
         if (string.IsNullOrEmpty(text)) return null;
-        foreach (var raw in text.ReplaceLineEndings("\n").Split('\n'))
+        foreach (Match m in Tag().Matches(text))
         {
-            var m = Line().Match(raw);
-            if (!m.Success) continue;
             if (!DateTime.TryParseExact($"{m.Groups["date"].Value} {m.Groups["time"].Value}", ["yyyy-MM-dd H:mm", "yyyy-MM-dd HH:mm"],
                     CultureInfo.InvariantCulture, DateTimeStyles.None, out var start)) continue;
             var parts = m.Groups["rest"].Value.Split('|').Select(p => p.Trim()).ToList();
@@ -55,17 +57,30 @@ public static partial class AppointmentTag
         return null;
     }
 
-    /// <summary>The field's text with the appointment line put first (replacing any old one), or removed when null.</summary>
-    public static string Set(string? text, Appointment? appointment)
+    /// <summary>
+    /// The field's text with the appointment put first (replacing any old one), or removed when null. Entries are
+    /// separated by <paramref name="separator"/>: a line break, or <see cref="OneLineSeparator"/> in a single line of text.
+    /// </summary>
+    public static string Set(string? text, Appointment? appointment, string separator = "\n")
     {
         var rest = Without(text);
         if (appointment is null) return rest;
-        return rest.Length == 0 ? Format(appointment) : Format(appointment) + "\n" + rest;
+        return rest.Length == 0 ? Format(appointment) : Format(appointment) + separator + rest;
     }
 
-    /// <summary>The field's text without the appointment line.</summary>
-    public static string Without(string? text) =>
-        string.Join("\n", (text ?? "").ReplaceLineEndings("\n").Split('\n').Where(l => !IsTag(l))).Trim('\n');
+    /// <summary>The field's text without the appointment (and the separator that followed it).</summary>
+    public static string Without(string? text)
+    {
+        var kept = new List<string>();
+        foreach (var line in (text ?? "").ReplaceLineEndings("\n").Split('\n'))
+        {
+            if (!Tag().IsMatch(line)) { kept.Add(line); continue; }
+            // a line that was only the tag goes; on a single line, what followed the tag stays
+            var rest = Tag().Replace(line, "").Trim().Trim('¦').Trim();
+            if (rest.Length > 0) kept.Add(rest);
+        }
+        return string.Join("\n", kept).Trim('\n');
+    }
 
     // the tag's own separators can't appear inside a value
     private static string Clean(string s) => s.Replace('|', '/').Replace('[', '(').Replace(']', ')').Replace(',', ' ').ReplaceLineEndings(" ").Trim();

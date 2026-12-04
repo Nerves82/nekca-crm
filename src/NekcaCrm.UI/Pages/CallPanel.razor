@@ -83,7 +83,7 @@
                 <div class="remind-when">🔔 @(due ? "Due now · " : "")@CrmSession.When(mine.Due, now)</div>
                 @if (mine.Note.Length > 0) { <div class="remind-note-text">@mine.Note</div> }
                 @if (c.IsClosed) { <div class="sub-inline">This call is closed, so it won't remind you any more.</div> }
-                else { <div class="sub-inline">Keeps this call on your board and in the banner until you mark it done or the call is closed.</div> }
+                else { <div class="sub-inline">Keeps this call on your board and in the banner until you mark it done or the call is closed. Only you see it, on this computer.</div> }
                 <div class="row actions">
                     <button class="primary" @onclick="() => SaveReminder(null)" title="Stop reminding me about this call">✓ Done</button>
                     @if (!c.IsClosed)
@@ -97,7 +97,7 @@
         }
         else
         {
-            <button @onclick="() => settingReminder = true" title="Keep this call in front of you until it's resolved">🔔 Remind me</button>
+            <button @onclick="() => settingReminder = true" title="Keep this call in front of you until it's resolved (kept on this computer, just for you)">🔔 Remind me</button>
         }
         @foreach (var r in c.Reminders.Where(r => !r.IsFor(Session.Me)))
         {

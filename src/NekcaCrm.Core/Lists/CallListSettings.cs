@@ -50,6 +50,11 @@ public sealed record CallListSettings
     public IReadOnlyList<string> MyLocations { get; init; } = [];
     /// <summary>The board's filters as last left on this computer, put back when the app starts (null: never saved).</summary>
     public SavedBoardFilter? BoardFilter { get; init; }
+    /// <summary>
+    /// Reminders set on this computer, by List row: the phone log's "Additional Follow Up" is a single line of text with
+    /// no room for them, and they're personal anyway.
+    /// </summary>
+    public IReadOnlyList<SavedReminder> Reminders { get; init; } = [];
 
     public static readonly string[] Permissions = ["Sites.Selected", "Sites.ReadWrite.All"];
 
@@ -143,3 +148,6 @@ public sealed record SavedBoardFilter
         ServiceLocationId = Guid.TryParse(ServiceLocationId, out var l) && locationExists(l) ? l : null,
     };
 }
+
+/// <summary>A reminder kept on this computer for a List row (see <see cref="CallListSettings.Reminders"/>).</summary>
+public sealed record SavedReminder(int ItemId, DateTime Due, string For, string Note = "");

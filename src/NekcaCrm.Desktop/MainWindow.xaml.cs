@@ -30,7 +30,7 @@ public partial class MainWindow : Window
         var data = FakeCrmData.Generate(DateTimeOffset.Now);
         var own = new InMemoryCrmStore(TimeProvider.System, useList ? data with { Calls = [] } : data);
         // ... except the call log, which can live on a Microsoft List during the trial (Settings > Call log source)
-        ICrmStore store = useList ? new ListCallStore(own, lists.Connect(listSettings), listSettings, TimeProvider.System) : own;
+        ICrmStore store = useList ? new ListCallStore(own, lists.Connect(listSettings), listSettings, TimeProvider.System, lists) : own;
         StartupLog.Write(useList ? "Call log: Microsoft List (trial)" : "Call log: the app's own data");
         services.AddSingleton(store);
         services.AddSingleton<CrmSession>();
