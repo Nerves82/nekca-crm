@@ -121,6 +121,23 @@ public sealed class FakeListClient : IListClient
         }
     }
 
+    /// <summary>A pretend, empty extras List (see <see cref="CallExtrasMap"/>), set up as Steve is asked to.</summary>
+    public static FakeListClient Extras(TimeProvider clock, FakeCrmData data)
+    {
+        var x = new FakeListClient(clock, data, calls: 0);
+        x.Columns.Clear();
+        x.Columns.AddRange(
+        [
+            new("Title", "Title", ListColumnType.Text) { MaxLength = 255 },
+            new("CallItemId", "Call item ID", ListColumnType.Number),
+            new("FollowUpNotes", "Follow-up notes", ListColumnType.Note),
+            new("Appointment", "Appointment", ListColumnType.Text) { MaxLength = 255 },
+            new("Reminders", "Reminders", ListColumnType.Note),
+            new("Modified", "Modified", ListColumnType.DateTime, [], false, true),
+        ]);
+        return x;
+    }
+
     /// <summary>
     /// Old made-up rows like a long-running phone log has: months back, one with a department that's no longer a choice,
     /// one with none. For the preview and tests of the board's history window.
@@ -272,6 +289,9 @@ public sealed class FakeListClient : IListClient
             return Task.CompletedTask;
         }
     }
+
+    /// <summary>Tests: the next read returns everything again, as for another computer reading the same List.</summary>
+    public void ReadFromStart() { lock (gate) sentAll = false; }
 
     public ListItem Item(int id) { lock (gate) return items[id]; }
     public IReadOnlyList<ListItem> Items { get { lock (gate) return items.Values.OrderBy(i => i.Id).ToList(); } }

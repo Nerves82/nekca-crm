@@ -14,6 +14,23 @@ public sealed record CallListSettings
     /// <summary>The List's name as shown in Lists.</summary>
     public string ListName { get; init; } = "Phone Log TEST";
     /// <summary>
+    /// The extras List kept beside the phone log (see <see cref="CallExtrasMap"/>), e.g. "Phone Log Extras". Empty: none,
+    /// and later notes and appointments go in the phone log's "Additional Follow Up".
+    /// </summary>
+    public string ExtrasListName { get; init; } = "";
+    /// <summary>The site the extras List is on, when it isn't the phone log's site (empty: the same site).</summary>
+    public string ExtrasSiteUrl { get; init; } = "";
+    public bool UseExtras => UseList && !string.IsNullOrWhiteSpace(ExtrasListName);
+
+    /// <summary>These settings pointed at the extras List (same sign-in), to connect to it.</summary>
+    public CallListSettings ForExtras() => this with
+    {
+        SiteUrl = string.IsNullOrWhiteSpace(ExtrasSiteUrl) ? SiteUrl : ExtrasSiteUrl.Trim(),
+        ListName = ExtrasListName.Trim(),
+        ExtrasListName = "",
+        ExtrasSiteUrl = "",
+    };
+    /// <summary>
     /// True: sign in through NEKCA's own Entra app registration (<see cref="ClientId"/>, made by IT). False (the default):
     /// sign in through Microsoft's own "Microsoft Graph Command Line Tools" app, which needs no app registration but only
     /// works if the organization lets people approve Sites.ReadWrite.All for themselves.
@@ -82,6 +99,10 @@ public sealed record CallListSettings
         if (SiteUrl.Contains("/:l:/") || SiteUrl.Contains("/:x:/")) yield return "That's a sharing link. Enter the site address instead: open the List and copy the part up to /Lists/, like https://yourorg.sharepoint.com/sites/FrontDesk.";
         else if (Site() is null) yield return "Enter the SharePoint site address, like https://yourorg.sharepoint.com/sites/FrontDesk.";
         if (string.IsNullOrWhiteSpace(ListName)) yield return "Enter the List's name.";
+        if (UseExtras && !string.IsNullOrWhiteSpace(ExtrasSiteUrl) && ForExtras().Site() is null)
+            yield return "The extras List's site address isn't a SharePoint site address (or leave it empty for the phone log's site).";
+        if (UseExtras && string.Equals(ExtrasListName.Trim(), ListName.Trim(), StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(ExtrasSiteUrl))
+            yield return "The extras List must be a different List from the phone log.";
         if (UseOwnApp && !Guid.TryParse(ClientId, out _)) yield return "Enter the app registration's Application (client) ID (a GUID).";
         if (TenantId != "organizations" && !Guid.TryParse(TenantId, out _)) yield return "The tenant ID must be a GUID (or leave it as \"organizations\").";
     }

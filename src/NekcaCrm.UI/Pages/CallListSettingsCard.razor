@@ -61,18 +61,57 @@
             }
         }
     </section>
+
+    <section class="card form">
+        <h2>Extras List (supplemental)</h2>
+        <p class="note">
+            A second List you own, beside the phone log, for what the phone log has no room for: later follow-up notes
+            (no 255-character limit), the appointment, and reminders (shared, so they follow you to any computer). One row
+            per call, made only when a call gets one of these. Calls, statuses and first notes stay in the phone log.
+            Leave the name empty to not use one. Everyone using the app needs edit access to it.
+        </p>
+        <label>Extras List name <input @bind="form.ExtrasListName" placeholder="Phone Log Extras" /></label>
+        <label>Its site address, if it isn't on the phone log's site <input @bind="form.ExtrasSiteUrl" placeholder="(same site as the phone log)" /></label>
+        <details>
+            <summary>Columns it needs</summary>
+            <table class="extras-columns">
+                <tr><th>Column name</th><th>Type</th></tr>
+                <tr><td>Title</td><td>(already there; the app fills in "Call #1060")</td></tr>
+                @foreach (var (name, kind) in CallExtrasMap.Needed) { <tr><td>@name</td><td>@kind</td></tr> }
+            </table>
+            <p class="note">Type the names without spaces when creating the columns; you can rename them afterwards.</p>
+        </details>
+        <div class="row">
+            <button @onclick="TestExtras" disabled="@(testingExtras || string.IsNullOrWhiteSpace(form.ExtrasListName))">@(testingExtras ? "Testing…" : "Test extras List")</button>
+            <button class="primary" @onclick="Save">Save</button>
+        </div>
+        @if (extrasCheck is { } x)
+        {
+            @if (x.Problem is not null) { <p class="problem">@x.Problem</p> }
+            else
+            {
+                <ul class="check-list">
+                    @if (x.ColumnProblems.Count == 0) { <li>All 4 columns found</li> }
+                    @foreach (var p in x.ColumnProblems) { <li class="bad">@p</li> }
+                    <li>@x.Rows row@(x.Rows == 1 ? "" : "s") in it</li>
+                </ul>
+                @if (x.Ok) { <p class="note">This extras List works. Save, then restart NEKCA CRM.</p> }
+            }
+        }
+    </section>
 }
 
 @code {
     private sealed class Form
     {
         public bool UseList, UseOwnApp;
-        public string SiteUrl = "", ListName = "", ClientId = "", TenantId = "", SitesPermission = "", Admins = "";
+        public string SiteUrl = "", ListName = "", ClientId = "", TenantId = "", SitesPermission = "", Admins = "", ExtrasListName = "", ExtrasSiteUrl = "";
 
         public CallListSettings ToSettings(CallListSettings saved) => saved with
         {
             UseList = UseList, UseOwnApp = UseOwnApp, SiteUrl = SiteUrl.Trim(), ListName = ListName.Trim(), ClientId = ClientId.Trim(),
             TenantId = string.IsNullOrWhiteSpace(TenantId) ? "organizations" : TenantId.Trim(), SitesPermission = SitesPermission,
+            ExtrasListName = ExtrasListName.Trim(), ExtrasSiteUrl = ExtrasSiteUrl.Trim(),
             AdminEmails = Admins.Split(',', ';', ' ').Select(a => a.Trim()).Where(a => a.Contains('@')).ToList(),
         };
     }
@@ -81,7 +120,20 @@
     private Form form = new();
     private List<string> problems = [];
     private CallListCheck? check;
-    private bool testing, saved;
+    private bool testing, saved, testingExtras;
+    private CallExtrasCheck? extrasCheck;
+
+    private async Task TestExtras()
+    {
+        var s = form.ToSettings(store!.Load()) with { UseList = true };
+        problems = s.Problems().ToList();
+        extrasCheck = null;
+        saved = false;
+        if (problems.Count > 0) return;
+        testingExtras = true;
+        try { extrasCheck = await Task.Run(() => CallExtrasCheck.RunAsync(store!.Connect(s.ForExtras()))); }
+        finally { testingExtras = false; }
+    }
 
     protected override void OnInitialized()
     {
@@ -91,7 +143,7 @@
         form = new Form
         {
             UseList = s.UseList, UseOwnApp = s.UseOwnApp, SiteUrl = s.SiteUrl, ListName = s.ListName, ClientId = s.ClientId, TenantId = s.TenantId,
-            SitesPermission = s.SitesPermission, Admins = string.Join(", ", s.AdminEmails),
+            SitesPermission = s.SitesPermission, Admins = string.Join(", ", s.AdminEmails), ExtrasListName = s.ExtrasListName, ExtrasSiteUrl = s.ExtrasSiteUrl,
         };
     }
 

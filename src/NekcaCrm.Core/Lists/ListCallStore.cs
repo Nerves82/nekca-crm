@@ -11,9 +11,12 @@ namespace NekcaCrm.Core.Lists;
 /// Callers are the List's "Name of Caller" / "Caller Phone Number" / "Town of Caller"; a caller whose number matches a
 /// saved contact is shown as that contact.
 /// </summary>
-/// <param name="prefs">This computer's settings, where reminders are kept (the List has no room for them). Without it
+/// <param name="prefs">This computer's settings, where reminders are kept when there's no extras List. Without either
 /// (tests), reminders go in the List's "Additional Follow Up" when that column can hold them.</param>
-public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSettings settings, TimeProvider clock, ICallListSettingsStore? prefs = null)
+/// <param name="extras">The extras List beside the phone log (see <see cref="CallExtrasMap"/>): later notes, the
+/// appointment and reminders go there, since the phone log's columns can't be changed.</param>
+public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSettings settings, TimeProvider clock, ICallListSettingsStore? prefs = null,
+    IListClient? extras = null)
     : ICrmStore, ISignedInStore, IListStatuses
 {
     /// <summary>How old the copy of the List may be before the board fetches changes again.</summary>
@@ -37,6 +40,9 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
     private DateTimeOffset lastSync = DateTimeOffset.MinValue;
 
     public string? Problem { get; private set; }
+    /// <summary>Why the extras List can't be used right now (null: fine, or there isn't one).</summary>
+    public string? ExtrasProblem { get; private set; }
+    public bool UsesExtras => extras is not null;
     public string Source => $"Microsoft List: {settings.ListName}";
     public DateTimeOffset? LastSynced => lastSync == DateTimeOffset.MinValue ? null : lastSync;
     public bool Syncing { get; private set; }
@@ -109,6 +115,7 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
     private async Task<CallListMap> SyncAsync(bool force = false)
     {
         var m = await MapAsync();
+        await SyncExtrasAsync(force);
         // the background read brings everything (and starts the change feed); until then, what we have is current
         if (LoadingHistory) return m;
         if (!force && Now - lastSync < RefreshAfter) return m;
@@ -148,6 +155,100 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
         finally { Syncing = false; }
         return m;
     }
+
+    // ---------- the extras List ----------
+
+    private CallExtrasMap? extrasMap;
+    private DateTimeOffset extrasMapAt = DateTimeOffset.MinValue, extrasSync = DateTimeOffset.MinValue;
+    private readonly Dictionary<int, ListItem> extrasRows = [];
+    /// <summary>Extras rows by phone log row ID (the lowest extras row if two were made for one call).</summary>
+    private readonly Dictionary<int, ListItem> extrasByCall = [];
+
+    private async Task SyncExtrasAsync(bool force = false)
+    {
+        if (extras is null) return;
+        if (!force && Now - extrasSync < RefreshAfter) return;
+        try
+        {
+            if (extrasMap is null || Now - extrasMapAt >= ChoicesRefreshAfter)
+            {
+                extrasMap = new CallExtrasMap(await extras.GetColumnsAsync());
+                extrasMapAt = Now;
+            }
+            var changes = await extras.GetChangesAsync();
+            if (changes.Reset) extrasRows.Clear();
+            foreach (var i in changes.Changed) extrasRows[i.Id] = i;
+            foreach (var id in changes.Deleted) extrasRows.Remove(id);
+            IndexExtras();
+            extrasSync = Now;
+            ExtrasProblem = extrasMap.Problems.Count > 0 ? CallExtrasMap.ProblemMessage(extrasMap.Problems) : null;
+        }
+        catch (ListException ex) { ExtrasProblem = $"The extras List can't be read: {ex.Message}"; }
+    }
+
+    private void IndexExtras()
+    {
+        extrasByCall.Clear();
+        if (extrasMap is null) return;
+        foreach (var row in extrasRows.Values.OrderBy(r => r.Id))
+            if (extrasMap.CallItemIdOf(row) is { } callItem) extrasByCall.TryAdd(callItem, row);
+    }
+
+    /// <summary>Saves to the call's extras row, making the row first if the call has none.</summary>
+    private async Task SaveExtrasAsync(int itemId, int number, Func<CallExtrasMap, ListItem?, Dictionary<string, object?>> fields)
+    {
+        if (extrasMap is null) await SyncExtrasAsync(force: true);
+        var x = extrasMap ?? throw new ListException(ExtrasProblem ?? "The extras List can't be reached.");
+        var name = settings.ExtrasListName.Trim();
+        ListItem saved;
+        try
+        {
+            if (extrasByCall.TryGetValue(itemId, out var row)) saved = await extras!.UpdateItemAsync(row.Id, fields(x, row));
+            else
+            {
+                try { saved = await extras!.CreateItemAsync(new Dictionary<string, object?>(x.NewRow(itemId, number).Concat(fields(x, null)))); }
+                catch (ListException)
+                {
+                    // someone else may have just made the row (with "Enforce unique values" on, a second one is refused)
+                    await SyncExtrasAsync(force: true);
+                    if (!extrasByCall.TryGetValue(itemId, out var theirs)) throw;
+                    saved = await extras!.UpdateItemAsync(theirs.Id, fields(x, theirs));
+                }
+            }
+        }
+        catch (ListException ex) when (!ex.Message.Contains("extras List", StringComparison.Ordinal))
+        {
+            throw new ListException($"Couldn't save to the extras List \"{name}\": {ex.Message}");
+        }
+        extrasRows[saved.Id] = saved;
+        IndexExtras();
+    }
+
+    /// <summary>The call with what the extras List adds: later notes, the appointment, reminders.</summary>
+    private CallView WithExtras(CallListMap m, CallView v, int itemId)
+    {
+        var c = v.Call;
+        IReadOnlyList<Reminder> reminders = c.Reminders;
+        if (extrasMap is { } x && extrasByCall.TryGetValue(itemId, out var row))
+        {
+            var notes = x.Notes(row);
+            if (notes.Length > 0) c = c with { Notes = [.. c.Notes, .. m.ExtraNotes(itemId, notes, c.ReceivedAt)] };
+            if (AppointmentTag.Parse(x.AppointmentText(row)) is { } appt) c = c with { Appointment = appt };
+            var shared = ReminderTag.Parse(x.RemindersText(row));
+            reminders = [.. reminders.Where(r => !shared.Any(s => Same(s.For, r.For))), .. shared];
+            if (row.Modified > c.UpdatedAt) c = c with { UpdatedAt = row.Modified };
+        }
+        if (LocalReminders().TryGetValue(itemId, out var here))
+        {
+            if (extras is null) // this computer's reminders win over a List line for the same person
+                reminders = [.. reminders.Where(r => !here.Any(h => Same(h.For, r.For))), .. here];
+            else // left from before the extras List: they count where it has none for that person
+                reminders = [.. reminders, .. here.Where(h => !reminders.Any(r => Same(r.For, h.For)))];
+        }
+        return ReferenceEquals(c, v.Call) && ReferenceEquals(reminders, c.Reminders) ? v : v with { Call = c with { Reminders = reminders } };
+    }
+
+    private static bool Same(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The whole List, read after the quick first look; rows saved here meanwhile are kept if they're newer.</summary>
     private async Task LoadHistoryAsync()
@@ -224,12 +325,7 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
             v = m.Read(item);
             reads[item.Id] = (item, m, v);
         }
-        if (LocalReminders().TryGetValue(item.Id, out var here))
-        {
-            // this computer's reminders win over a List line for the same person
-            var fromList = v.Call.Reminders.Where(l => !here.Any(h => string.Equals(h.For, l.For, StringComparison.OrdinalIgnoreCase)));
-            v = v with { Call = v.Call with { Reminders = [.. fromList, .. here] } };
-        }
+        v = WithExtras(m, v, item.Id);
         var match = v.Caller.Phone is { } p ? saved.GetValueOrDefault(p) : null;
         return match is null ? v with { CallerSaved = false } : new CallView(v.Call with { ContactId = match.Id }, match, true);
     }
@@ -260,6 +356,7 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
 
     private async Task<CallView> SaveAsync(StaffMember me, int itemId, IReadOnlyDictionary<string, object?> fields)
     {
+        if (fields.Count == 0) return View(map!, items[itemId], await SavedContactsAsync(me));
         ListItem updated;
         try { updated = await list.UpdateItemAsync(itemId, fields); }
         catch (ListException ex) when (fields.Count > 0 && map is { } m)
@@ -376,27 +473,40 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
     public Task<CallView> SetStatusAsync(StaffMember me, Guid callId, string status, string? note = null) => Locked(async () =>
     {
         var (m, v, itemId) = await RequireAsync(me, callId);
-        return await SaveAsync(me, itemId, WithNote(m, v, me, m.StatusFields(status), note));
+        return await SaveAsync(me, itemId, await WithNoteAsync(m, v, itemId, me, m.StatusFields(status), note));
     });
 
     public Task<CallView> MoveCallAsync(StaffMember me, Guid callId, CallStatus status, string? note = null) => Locked(async () =>
     {
         var (m, v, itemId) = await RequireAsync(me, callId);
-        return await SaveAsync(me, itemId, WithNote(m, v, me, m.StatusFields(status), note));
+        return await SaveAsync(me, itemId, await WithNoteAsync(m, v, itemId, me, m.StatusFields(status), note));
     });
 
     public Task<CallView> AddCallNoteAsync(StaffMember me, Guid callId, string text) => Locked(async () =>
     {
         if (string.IsNullOrWhiteSpace(text)) throw new CrmException("Write the note first.");
         var (m, v, itemId) = await RequireAsync(me, callId);
-        return await SaveAsync(me, itemId, m.NoteFields(v.Call, me, m.LookupForEmail(me.Email), Now, text));
+        return await SaveAsync(me, itemId, await NoteAsync(m, v, itemId, me, text));
     });
 
-    private Dictionary<string, object?> WithNote(CallListMap m, CallView v, StaffMember me, Dictionary<string, object?> fields, string? note)
+    private async Task<Dictionary<string, object?>> WithNoteAsync(CallListMap m, CallView v, int itemId, StaffMember me, Dictionary<string, object?> fields, string? note)
     {
         if (!string.IsNullOrWhiteSpace(note))
-            foreach (var (k, val) in m.NoteFields(v.Call, me, m.LookupForEmail(me.Email), Now, note)) fields[k] = val;
+            foreach (var (k, val) in await NoteAsync(m, v, itemId, me, note)) fields[k] = val;
         return fields;
+    }
+
+    /// <summary>
+    /// The first note goes in the phone log's "Follow Up Note". Later ones go in the extras List when there is one (and
+    /// the phone log just records who followed up), otherwise in "Additional Follow Up". Returns the phone log fields.
+    /// </summary>
+    private async Task<Dictionary<string, object?>> NoteAsync(CallListMap m, CallView v, int itemId, StaffMember me, string text)
+    {
+        var lookup = m.LookupForEmail(me.Email);
+        if (extras is null || v.Call.Notes.Count == 0 && m.Has(CallColumn.FollowUpNote))
+            return m.NoteFields(v.Call, me, lookup, Now, text);
+        await SaveExtrasAsync(itemId, v.Call.Number, (x, row) => x.NoteFields(row, Now, me.Name, text));
+        return m.FollowedUpByFields(lookup, me.Name);
     }
 
     public Task<CallView> UpdateCallAsync(StaffMember me, Guid callId, IReadOnlyList<Guid> requestedStaffIds, bool highImportance, bool fromVoicemail, Guid? serviceLocationId) =>
@@ -408,7 +518,13 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
 
     public Task<CallView> SetReminderAsync(StaffMember me, Guid callId, Reminder? reminder) => Locked(async () =>
     {
-        var (m, _, itemId) = await RequireAsync(me, callId);
+        var (m, v, itemId) = await RequireAsync(me, callId);
+        if (extras is not null)
+        {
+            await SaveExtrasAsync(itemId, v.Call.Number, (x, row) => x.ReminderFields(row, me.Name, reminder));
+            ForgetLocalReminder(itemId, me);
+            return await WithoutOldListReminderAsync(m, me, itemId);
+        }
         if (prefs is null) return await SaveAsync(me, itemId, m.ReminderFields(items[itemId], me.Name, reminder));
         // kept on this computer
         var all = prefs.Load();
@@ -417,14 +533,33 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
         try { prefs.Save(all with { Reminders = kept }); }
         catch (IOException ex) { throw new CrmException($"Couldn't save the reminder on this computer: {ex.Message}"); }
         local = null;
-        // an older reminder line of mine in the List would come back after "Done": take it out (best effort)
+        return await WithoutOldListReminderAsync(m, me, itemId);
+    });
+
+    /// <summary>An older reminder line of mine in the phone log would come back after "Done": take it out (best effort).</summary>
+    private async Task<CallView> WithoutOldListReminderAsync(CallListMap m, StaffMember me, int itemId)
+    {
         if (m.Read(items[itemId]).Call.Reminders.Any(x => x.IsFor(me)))
         {
             try { return await SaveAsync(me, itemId, m.ReminderFields(items[itemId], me.Name, null)); }
-            catch (CrmException) { /* the List can't be changed; this computer's reminder still wins */ }
+            catch (ListException) { /* the List can't be changed; the newer reminder still wins */ }
         }
         return View(m, items[itemId], await SavedContactsAsync(me));
-    });
+    }
+
+    /// <summary>A reminder of mine kept on this computer from before the extras List: the shared one replaces it.</summary>
+    private void ForgetLocalReminder(int itemId, StaffMember me)
+    {
+        if (prefs is null) return;
+        try
+        {
+            var all = prefs.Load();
+            if (!all.Reminders.Any(x => x.ItemId == itemId && Same(x.For, me.Name))) return;
+            prefs.Save(all with { Reminders = all.Reminders.Where(x => !(x.ItemId == itemId && Same(x.For, me.Name))).ToList() });
+        }
+        catch (IOException) { /* it stays; the shared one wins */ }
+        local = null;
+    }
 
     private Dictionary<int, List<Reminder>>? local;
 
@@ -441,8 +576,16 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
     public Task<CallView> SetAppointmentAsync(StaffMember me, Guid callId, Appointment? appointment) => Locked(async () =>
     {
         if (appointment is { Minutes: <= 0 }) throw new CrmException("An appointment needs a length.");
-        var (m, _, itemId) = await RequireAsync(me, callId);
-        return await SaveAsync(me, itemId, m.AppointmentFields(items[itemId], appointment));
+        var (m, v, itemId) = await RequireAsync(me, callId);
+        if (extras is null) return await SaveAsync(me, itemId, m.AppointmentFields(items[itemId], appointment));
+        await SaveExtrasAsync(itemId, v.Call.Number, (x, _) => x.AppointmentFields(appointment));
+        // an appointment line from before in the phone log would come back after "Remove": take it out (best effort)
+        if (m.Read(items[itemId]).Call.Appointment is not null)
+        {
+            try { return await SaveAsync(me, itemId, m.AppointmentFields(items[itemId], null)); }
+            catch (ListException) { /* stays; the extras List's appointment wins while it has one */ }
+        }
+        return View(m, items[itemId], await SavedContactsAsync(me));
     });
 
     // ---------- lists that come from the List's choices and people ----------
