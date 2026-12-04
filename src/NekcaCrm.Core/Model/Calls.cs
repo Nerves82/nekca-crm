@@ -76,6 +76,9 @@ public sealed record Call
     /// <summary>An appointment made from this call, if any.</summary>
     public Appointment? Appointment { get; init; }
 
+    /// <summary>Reminders people set for themselves on this call (one each).</summary>
+    public IReadOnlyList<Reminder> Reminders { get; init; } = [];
+
     public bool IsClosed => Status is CallStatus.ClosedFirstContact or CallStatus.ClosedFollowUp;
 }
 
@@ -119,6 +122,8 @@ public sealed record CallFilter
     public bool MyDepartments { get; init; }
     /// <summary>Only calls at my service locations (calls with no location are hidden too).</summary>
     public bool MyLocations { get; init; }
+    /// <summary>Only open calls I've set a reminder on (they show whatever their age).</summary>
+    public bool MyReminders { get; init; }
     public Guid? DepartmentId { get; init; }
     public Guid? ServiceLocationId { get; init; }
     /// <summary>Phone digits, caller name, reason or call number.</summary>

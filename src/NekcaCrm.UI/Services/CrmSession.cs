@@ -256,6 +256,16 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Cor
         catch (IOException) { return null; }
     }
 
+    /// <summary>"Today 2:30 PM", "Tomorrow 9:00 AM", "Mon 9:00 AM" this week, "Dec 12, 9:00 AM" otherwise (wall-clock times).</summary>
+    public static string When(DateTime at, DateTime now)
+    {
+        var t = at.ToString("h:mm tt");
+        if (at.Date == now.Date) return "Today " + t;
+        if (at.Date == now.Date.AddDays(1)) return "Tomorrow " + t;
+        if (at.Date == now.Date.AddDays(-1)) return "Yesterday " + t;
+        return at.ToString(at.Date > now.Date && at.Date < now.Date.AddDays(7) ? "ddd h:mm tt" : "MMM d, h:mm tt");
+    }
+
     public string LocationName(Guid? id) => id is { } i ? Locations.FirstOrDefault(l => l.Id == i)?.Name ?? "" : "";
 
     /// <summary>"Pat E." for cards.</summary>

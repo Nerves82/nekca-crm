@@ -70,6 +70,40 @@
 
         </div>
         <div class="col-side">
+        <h3>Reminder</h3>
+        @{ var mine = c.Reminders.FirstOrDefault(r => r.IsFor(Session.Me)); var now = Session.Now.DateTime; }
+        @if (settingReminder)
+        {
+            <ReminderPicker Initial="mine" OnSave="SaveReminder" Cancel="() => settingReminder = false" />
+        }
+        else if (mine is not null)
+        {
+            var due = !c.IsClosed && mine.Due <= now;
+            <div class="remind-card @(due ? "due" : "") @(c.IsClosed ? "resolved" : "")" role="@(due ? "alert" : null)">
+                <div class="remind-when">🔔 @(due ? "Due now · " : "")@CrmSession.When(mine.Due, now)</div>
+                @if (mine.Note.Length > 0) { <div class="remind-note-text">@mine.Note</div> }
+                @if (c.IsClosed) { <div class="sub-inline">This call is closed, so it won't remind you any more.</div> }
+                else { <div class="sub-inline">Keeps this call on your board and in the banner until you mark it done or the call is closed.</div> }
+                <div class="row actions">
+                    <button class="primary" @onclick="() => SaveReminder(null)" title="Stop reminding me about this call">✓ Done</button>
+                    @if (!c.IsClosed)
+                    {
+                        <button @onclick="() => Snooze(mine, now.AddHours(1))">Later: 1 hour</button>
+                        <button @onclick="() => Snooze(mine, NextMorning(now))">Tomorrow 9 AM</button>
+                        <button class="link" @onclick="() => settingReminder = true">Change</button>
+                    }
+                </div>
+            </div>
+        }
+        else
+        {
+            <button @onclick="() => settingReminder = true" title="Keep this call in front of you until it's resolved">🔔 Remind me</button>
+        }
+        @foreach (var r in c.Reminders.Where(r => !r.IsFor(Session.Me)))
+        {
+            <p class="note remind-other">🔔 @r.For has a reminder · @CrmSession.When(r.Due, now)@(r.Note.Length > 0 ? $" · {r.Note}" : "")</p>
+        }
+
         <h3>Appointment</h3>
         @if (makingAppointment)
         {
@@ -247,7 +281,23 @@
     private Task Move(CallStatus s) => Run(() => Session.Store.MoveCallAsync(Session.Me, CallId, s));
 
     private string? saveState;
-    private bool makingAppointment;
+    private bool makingAppointment, settingReminder;
+
+    private Task SaveReminder(Reminder? r) => Run(async () =>
+    {
+        await Session.Store.SetReminderAsync(Session.Me, CallId, r);
+        settingReminder = false;
+    });
+
+    private Task Snooze(Reminder r, DateTime until) => SaveReminder(r with { Due = new DateTime(until.Year, until.Month, until.Day, until.Hour, until.Minute / 5 * 5, 0) });
+
+    /// <summary>9 AM on the next working day.</summary>
+    private static DateTime NextMorning(DateTime now)
+    {
+        var d = now.Date.AddDays(1);
+        while (d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) d = d.AddDays(1);
+        return d.AddHours(9);
+    }
 
     private Task SaveAppointment(Appointment? a) => Run(async () =>
     {

@@ -7,7 +7,8 @@
 <div class="board-toolbar">
     <button class="primary log-btn" accesskey="n" title="Log a call (Alt+N)" @onclick="OpenLogger">+ Log a call</button>
     <button class="chip @(Session.CallFilter.ForMe ? "on" : "")" @onclick="ToggleForMe">For me <span class="count">@forMeCount</span></button>
-    @if (Session.CallFilter.OpenOnly) { <button class="chip on" title="Show closed calls too" @onclick="ShowClosedToo">Open calls only ×</button> }
+    @if (Session.CallFilter.MyReminders) { <button class="chip on" title="Show every call again" @onclick="ShowAllCalls">🔔 My reminders ×</button> }
+    @if (Session.CallFilter.OpenOnly && !Session.CallFilter.MyReminders) { <button class="chip on" title="Show closed calls too" @onclick="ShowClosedToo">Open calls only ×</button> }
     <span class="chip-group">
         <button class="chip @(Session.CallFilter.MyDepartments ? "on" : "")" @onclick="ToggleMine"
                 title="@(Session.Me.GroupIds.Count == 0 ? "Choose your departments first" : string.Join(", ", Session.Me.GroupIds.Select(Session.GroupName)))">My departments@(Session.Me.GroupIds.Count > 0 ? $" ({Session.Me.GroupIds.Count})" : "")</button>
@@ -83,7 +84,8 @@ else if (Session.CallSource is { } source)
     @foreach (var lane in lanes)
     {
         var inLane = calls.Where(v => lane.Holds(v.Call)).ToList();
-        var cards = CallRules.Order(inLane.Where(v => CallRules.InWindow(v.Call, Session.HistorySince))).ToList();
+        // my reminded calls stay on the board whatever their age, and due ones come first
+        var cards = CallRules.Order(inLane.Where(v => CallRules.InWindow(v.Call, Session.HistorySince) || CallRules.MyReminder(v.Call, Session.Me) is not null), Session.Me, Session.Now.DateTime).ToList();
         var older = inLane.Count - cards.Count;
         var limit = shown.GetValueOrDefault(lane.Key, CardsAtFirst);
         <section class="lane @(lane.Closed ? "closed" : "")" aria-label="@lane.Title" data-lane="@lane.Key">
@@ -101,7 +103,9 @@ else if (Session.CallSource is { } source)
             @foreach (var v in cards.Take(limit))
             {
                 var c = v.Call;
-                <article @key="c.Id" class="call-card @(c.HighImportance ? "important" : "") @(openId == c.Id ? "open" : "")" tabindex="0" data-id="@c.Id"
+                var myReminder = CallRules.MyReminder(c, Session.Me);
+                var remindDue = myReminder is not null && myReminder.Due <= Session.Now.DateTime;
+                <article @key="c.Id" class="call-card @(c.HighImportance ? "important" : "") @(remindDue ? "remind-due" : "") @(openId == c.Id ? "open" : "")" tabindex="0" data-id="@c.Id"
                          title="Drag to another lane, click for details, or double-click for the large view"
                          @onclick="() => Open(c.Id)" @ondblclick="() => OpenLarge(c.Id)" @onkeydown="e => OnCardKey(e, c.Id)">
                     <div class="top"><span class="who">@v.Caller.DisplayName</span><span class="age" title="@c.ReceivedAt.ToLocalTime().ToString("g")">@CallRules.Age(c.ReceivedAt, Session.Now)</span></div>
@@ -119,6 +123,10 @@ else if (Session.CallSource is { } source)
                         {
                             <span class="appt-flag @(appt.End < Session.Now.DateTime ? "past" : appt.Start.Date == Session.Now.Date ? "today" : "")"
                                   title="@ApptTitle(appt)">📅 @ApptWhen(appt)</span>
+                        }
+                        @if (myReminder is not null)
+                        {
+                            <span class="remind-flag @(remindDue ? "due" : "")" title="Your reminder@(myReminder.Note.Length > 0 ? ": " + myReminder.Note : "")">🔔 @(remindDue ? "Due" : CrmSession.When(myReminder.Due, Session.Now.DateTime))</span>
                         }
                         @if (c.FromVoicemail) { <span class="flag">voicemail</span> }
                         @if (c.Status == CallStatus.ClosedFirstContact && !Session.ListLanes) { <span class="flag">first contact</span> }
@@ -356,6 +364,8 @@ else if (Session.CallSource is { } source)
         choosingLocations = false;
         return Change(Session.CallFilter with { MyLocations = Session.Me.LocationIds.Count > 0 });
     }
+
+    private Task ShowAllCalls() => Change(Session.CallFilter with { MyReminders = false, OpenOnly = false });
 
     private Task SetDepartment(ChangeEventArgs e) => Change(Session.CallFilter with { DepartmentId = Guid.TryParse(e.Value as string, out var g) ? g : null });
     private Task SetLocation(ChangeEventArgs e) => Change(Session.CallFilter with { ServiceLocationId = Guid.TryParse(e.Value as string, out var g) ? g : null });

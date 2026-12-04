@@ -18,8 +18,25 @@
     </div>
 }
 
+@if (due.Count > 0)
+{
+    var showingReminders = Session.Screen == Screen.Calls && Session.CallFilter == CallRules.MyRemindersFilter;
+    var first = due[0];
+    <div class="needs-me remind" role="alert">
+        <span class="icon" aria-hidden="true">🔔</span>
+        <span class="text">
+            <strong>@due.Count @(due.Count == 1 ? "reminder is" : "reminders are") due</strong>
+            <span class="sub-inline">· @first.Caller.DisplayName: @(CallRules.MyReminder(first.Call, Session.Me)?.Note is { Length: > 0 } n ? n : first.Call.Reason)</span>
+        </span>
+        @if (!showingReminders) { <button class="primary" @onclick="ShowReminders">Show @(due.Count == 1 ? "it" : "them")</button> }
+        else { <span class="sub-inline">Showing your reminders below</span> }
+    </div>
+}
+
 @code {
     private int count, important;
+    /// <summary>My reminders that have come due on open calls, soonest due first.</summary>
+    private List<CallView> due = [];
     private DateTimeOffset? oldest;
     private Timer? ticker;
 
@@ -41,6 +58,10 @@
             var mine = (await Session.Store.GetBoardAsync(Session.Me, CallRules.NeedsMeFilter with { Since = Session.HistorySince })).Where(v => CallRules.NeedsMe(v.Call, Session.Me)).ToList();
             (count, important) = (mine.Count, mine.Count(v => v.Call.HighImportance));
             oldest = mine.Count > 0 ? mine.Min(v => v.Call.ReceivedAt) : null;
+            var now = Session.Now.DateTime;
+            due = (await Session.Store.GetBoardAsync(Session.Me, CallRules.MyRemindersFilter))
+                .Where(v => CallRules.ReminderDue(v.Call, Session.Me, now))
+                .OrderBy(v => CallRules.MyReminder(v.Call, Session.Me)!.Due).ToList();
         }
         catch (CrmException) { /* the sync status and the board say what's wrong; keep the last count */ }
     }
@@ -50,6 +71,12 @@
     {
         var age = CallRules.Age(at, Session.Now);
         return age == "just now" ? "just now" : age[^1] is 'm' or 'h' ? $"{age} ago" : age == "Yesterday" ? "yesterday" : $"on {age}";
+    }
+
+    private void ShowReminders()
+    {
+        Session.CallFilter = CallRules.MyRemindersFilter;
+        Session.Show(Screen.Calls);
     }
 
     private void ShowThem()

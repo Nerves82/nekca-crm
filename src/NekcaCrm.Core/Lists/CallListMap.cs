@@ -152,6 +152,7 @@ public sealed partial class CallListMap
             FromVoicemail = Bool(item, CallColumn.FromVoicemail),
             Notes = notes,
             Appointment = AppointmentTag.Parse(Text(item, CallColumn.AdditionalFollowUp)),
+            Reminders = ReminderTag.Parse(Text(item, CallColumn.AdditionalFollowUp)),
             LoggedAt = received,
             UpdatedAt = item.Modified,
             ClosedAt = closed ? item.Modified : null,
@@ -306,7 +307,7 @@ public sealed partial class CallListMap
         foreach (var raw in text.ReplaceLineEndings("\n").Split('\n'))
         {
             var line = raw.Trim();
-            if (line.Length == 0 || AppointmentTag.IsTag(line)) continue;
+            if (line.Length == 0 || AppointmentTag.IsTag(line) || ReminderTag.IsTag(line)) continue;
             var m = NoteLine().Match(line);
             if (m.Success)
             {
@@ -384,8 +385,8 @@ public sealed partial class CallListMap
             return f;
         }
         var lines = call.Notes.Skip(1).Select(n => FormatNote(n.At, NameOf(n.By), n.Text)).Append(FormatNote(now, me.Name, text));
-        // the appointment line lives in the same field: keep it
-        Set(f, CallColumn.AdditionalFollowUp, AppointmentTag.Set(string.Join("\n", lines), call.Appointment));
+        // the appointment and reminder lines live in the same field: keep them
+        Set(f, CallColumn.AdditionalFollowUp, AppointmentTag.Set(ReminderTag.Put(string.Join("\n", lines), call.Reminders), call.Appointment));
         SetPerson(f, CallColumn.FollowedUpBy, lookupForMe, me.Name);
         return f;
     }
@@ -397,6 +398,16 @@ public sealed partial class CallListMap
             throw new ListException("The List has no \"Additional Follow Up\" column to keep appointments in.");
         var f = new Dictionary<string, object?>();
         Set(f, CallColumn.AdditionalFollowUp, AppointmentTag.Set(Text(item, CallColumn.AdditionalFollowUp), appointment));
+        return f;
+    }
+
+    /// <summary>Sets or clears <paramref name="who"/>'s reminder line in "Additional Follow Up", leaving the rest as it is.</summary>
+    public Dictionary<string, object?> ReminderFields(ListItem item, string who, Reminder? reminder)
+    {
+        if (!Has(CallColumn.AdditionalFollowUp))
+            throw new ListException("The List has no \"Additional Follow Up\" column to keep reminders in.");
+        var f = new Dictionary<string, object?>();
+        Set(f, CallColumn.AdditionalFollowUp, ReminderTag.Set(Text(item, CallColumn.AdditionalFollowUp), who, reminder));
         return f;
     }
 
