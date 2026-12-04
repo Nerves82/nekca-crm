@@ -305,6 +305,36 @@ public class CallListTests
     }
 
     [Fact]
+    public async Task Rows_are_read_once_and_again_only_when_they_or_the_columns_change()
+    {
+        var s = await Make();
+        // (a call's notes list is made when its row is read, so the same list means it wasn't read again)
+        var board = await s.Store.GetBoardAsync(s.Me, All);
+        var (first, other) = (board[0], board[1]);
+        Assert.Same(first.Call.Notes, (await s.Store.GetCallAsync(s.Me, first.Call.Id))!.Call.Notes);
+
+        // the columns are read again after a minute; the same columns keep the calls already read
+        s.Clock.Now = Now + ListCallStore.ChoicesRefreshAfter + TimeSpan.FromSeconds(1);
+        await s.Store.GetBoardAsync(s.Me, All);
+        Assert.Same(first.Call.Notes, (await s.Store.GetCallAsync(s.Me, first.Call.Id))!.Call.Notes);
+
+        // a row changed in Lists is read again; the others aren't
+        s.List.EditInLists(first.Call.ListId!.Value, "Reason_x0020_for_x0020_Call", "Changed in Lists");
+        s.Clock.Now += ListCallStore.RefreshAfter + TimeSpan.FromSeconds(1);
+        await s.Store.GetBoardAsync(s.Me, All);
+        Assert.Equal("Changed in Lists", (await s.Store.GetCallAsync(s.Me, first.Call.Id))!.Call.Reason);
+        Assert.Same(other.Call.Notes, (await s.Store.GetCallAsync(s.Me, other.Call.Id))!.Call.Notes);
+
+        // a column change in Lists (a new status choice) reads every row again with the new choices
+        var i = s.List.Columns.FindIndex(c => c.Name == "Call_x0020_Status");
+        s.List.Columns[i] = s.List.Columns[i] with { Choices = [.. s.List.Columns[i].Choices, "Waiting on Caller"] };
+        s.Clock.Now += ListCallStore.ChoicesRefreshAfter + TimeSpan.FromSeconds(1);
+        await s.Store.GetBoardAsync(s.Me, All);
+        Assert.Contains("Waiting on Caller", await ((IListStatuses)s.Store).GetStatusChoicesAsync());
+        Assert.NotSame(other.Call.Notes, (await s.Store.GetCallAsync(s.Me, other.Call.Id))!.Call.Notes);
+    }
+
+    [Fact]
     public async Task Undo_deletes_the_row_just_logged()
     {
         var s = await Make();

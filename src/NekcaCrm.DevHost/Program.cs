@@ -41,6 +41,9 @@ sealed class PreviewListSettings(FakeCrmData data, bool useList) : ICallListSett
     public IListClient Connect(CallListSettings s)
     {
         var list = new FakeListClient(TimeProvider.System, data) { WriteDelay = TimeSpan.FromSeconds(1.5), FullReadDelay = TimeSpan.FromSeconds(6) }.WithOldRows(TimeProvider.System.GetLocalNow());
+        // NEKCA_CRM_FAKE_ROWS=15000: a long-running phone log (made-up rows over the last 400 days), to check speed
+        if (int.TryParse(Environment.GetEnvironmentVariable("NEKCA_CRM_FAKE_ROWS"), out var rows) && rows > 0)
+            list.WithManyRows(TimeProvider.System.GetLocalNow(), rows, 400);
         // NEKCA_CRM_FAKE_ONE_PERSON=1: "Staff Caller Requested" with "Allow multiple selections" turned off in Lists
         if (Environment.GetEnvironmentVariable("NEKCA_CRM_FAKE_ONE_PERSON") == "1")
         {
