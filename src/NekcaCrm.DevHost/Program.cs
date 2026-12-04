@@ -38,5 +38,15 @@ sealed class PreviewListSettings(FakeCrmData data, bool useList) : ICallListSett
     public CallListSettings Load() => settings;
     public void Save(CallListSettings s) => settings = s;
     // writes take as long as Microsoft 365's do, so the preview shows what staff will feel
-    public IListClient Connect(CallListSettings s) => new FakeListClient(TimeProvider.System, data) { WriteDelay = TimeSpan.FromSeconds(1.5), FullReadDelay = TimeSpan.FromSeconds(6) }.WithOldRows(TimeProvider.System.GetLocalNow());
+    public IListClient Connect(CallListSettings s)
+    {
+        var list = new FakeListClient(TimeProvider.System, data) { WriteDelay = TimeSpan.FromSeconds(1.5), FullReadDelay = TimeSpan.FromSeconds(6) }.WithOldRows(TimeProvider.System.GetLocalNow());
+        // NEKCA_CRM_FAKE_ONE_PERSON=1: "Staff Caller Requested" with "Allow multiple selections" turned off in Lists
+        if (Environment.GetEnvironmentVariable("NEKCA_CRM_FAKE_ONE_PERSON") == "1")
+        {
+            var i = list.Columns.FindIndex(c => c.Name == "NEKCA_x0020_Staff_x0020_Caller_x0020_Requested");
+            list.Columns[i] = list.Columns[i] with { Multi = false };
+        }
+        return list;
+    }
 }

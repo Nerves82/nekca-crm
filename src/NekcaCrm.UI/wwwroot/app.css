@@ -285,3 +285,5 @@ table.list tr.picked td { background: var(--soft); }
 .loc.loc-c6 { background: #b02f6e; }
 .loc.loc-c7 { background: #4a5a8a; }
 .loc.loc-none { background: transparent; color: var(--muted); border: 1px dashed currentColor; font-weight: normal; }
+.people-picker .limit-note { flex: 1 1 100%; color: #8a5a00; }
+@media (prefers-color-scheme: dark) { .people-picker .limit-note { color: #f1cf86; } }

@@ -13,6 +13,8 @@ public interface IListStatuses
     Task<IReadOnlyList<string>> GetStatusChoicesAsync();
     /// <summary>Sets the call's Call Status to <paramref name="status"/> (one of the choices), adding a follow-up note if given.</summary>
     Task<CallView> SetStatusAsync(StaffMember me, Guid callId, string status, string? note = null);
+    /// <summary>True when the List's "Staff Caller Requested" column takes only one person (multiple selections turned off).</summary>
+    Task<bool> OnePersonPerCallAsync();
 }
 
 public interface ISignedInStore

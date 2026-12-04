@@ -309,6 +309,8 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
 
     public Task<IReadOnlyList<string>> GetStatusChoicesAsync() => Locked(async () => (await MapAsync()).StatusChoices);
 
+    public Task<bool> OnePersonPerCallAsync() => Locked(async () => (await MapAsync()).OnePersonPerCall);
+
     public Task<CallView> SetStatusAsync(StaffMember me, Guid callId, string status, string? note = null) => Locked(async () =>
     {
         var (m, v, itemId) = await RequireAsync(me, callId);

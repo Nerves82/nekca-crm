@@ -176,6 +176,30 @@ public class CallListTests
     }
 
     [Fact]
+    public async Task A_requested_column_that_takes_one_person_is_reported_and_gets_only_the_first()
+    {
+        var several = await Make();
+        Assert.False(await ((IListStatuses)several.Store).OnePersonPerCallAsync());
+
+        const string col = "NEKCA_x0020_Staff_x0020_Caller_x0020_Requested";
+        var s = await Make(change: l =>
+        {
+            var i = l.Columns.FindIndex(c => c.Name == col);
+            l.Columns[i] = l.Columns[i] with { Multi = false };
+        });
+        Assert.True(await ((IListStatuses)s.Store).OnePersonPerCallAsync());
+        var dept = (await s.Store.GetGroupsAsync()).First(g => g.Name == "Housing");
+        var staff = (await s.Store.GetStaffAsync()).Where(x => x.Id != s.Me.Id).Take(2).ToList();
+        var view = await s.Store.LogCallAsync(s.Me, new CallEntry
+        {
+            Phone = "8025550142", CallerName = "Single Testperson", DepartmentId = dept.Id, Reason = "Test",
+            RequestedStaffIds = staff.Select(x => x.Id).ToList(),
+        });
+        // the List keeps one person, so the call shows the one that was saved
+        Assert.Equal([staff[0].Id], view.Call.RequestedStaffIds);
+    }
+
+    [Fact]
     public async Task Lanes_are_the_Lists_own_status_choices()
     {
         var s = await Make();
