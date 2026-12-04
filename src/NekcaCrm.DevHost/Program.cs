@@ -14,7 +14,7 @@ var fakeList = Environment.GetEnvironmentVariable("NEKCA_CRM_FAKE_LIST") == "1";
 var listSettings = new PreviewListSettings(data, fakeList);
 builder.Services.AddSingleton<ICallListSettingsStore>(listSettings);
 builder.Services.AddSingleton<ICrmStore>(fakeList
-    ? new ListCallStore(new InMemoryCrmStore(TimeProvider.System, data with { Calls = [] }), listSettings.Connect(listSettings.Load()), listSettings.Load(), TimeProvider.System)
+    ? new ListCallStore(new InMemoryCrmStore(TimeProvider.System, data with { Calls = [] }), listSettings.Connect(listSettings.Load()), listSettings.Load(), TimeProvider.System, listSettings)
     : new InMemoryCrmStore(TimeProvider.System, data));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(new HostInfo("preview"));
@@ -60,6 +60,15 @@ sealed class PreviewListSettings(FakeCrmData data, bool useList) : ICallListSett
         {
             var i = list.Columns.FindIndex(c => c.Name == "NEKCA_x0020_Staff_x0020_Caller_x0020_Requested");
             list.Columns[i] = list.Columns[i] with { Multi = false };
+        }
+        // NEKCA_CRM_FAKE_ONE_LINE=1: "Additional Follow Up" as a single line of text (255 characters), like NEKCA's phone log
+        if (Environment.GetEnvironmentVariable("NEKCA_CRM_FAKE_ONE_LINE") == "1")
+        {
+            var i = list.Columns.FindIndex(c => c.Name == "Additional_x0020_Follow_x0020_Up");
+            list.Columns[i] = list.Columns[i] with { Type = ListColumnType.Text, MaxLength = 255 };
+            foreach (var item in list.Items.ToList())
+                if (item.Fields.GetValueOrDefault("Additional_x0020_Follow_x0020_Up") is string t && t.Contains('\n'))
+                    list.EditInLists(item.Id, "Additional_x0020_Follow_x0020_Up", t.ReplaceLineEndings(" ¦ ") is var one && one.Length > 255 ? one[..255] : one);
         }
         return list;
     }

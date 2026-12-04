@@ -76,12 +76,14 @@
     private void ShowReminders()
     {
         Session.CallFilter = CallRules.MyRemindersFilter;
+        Session.SaveFilter();
         Session.Show(Screen.Calls);
     }
 
     private void ShowThem()
     {
         Session.CallFilter = CallRules.NeedsMeFilter;
+        Session.SaveFilter();
         Session.Show(Screen.Calls);
     }
 

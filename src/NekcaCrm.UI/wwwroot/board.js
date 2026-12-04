@@ -9,6 +9,34 @@ export function init(board, dotnet) {
   const laneAt = (x, y) => document.elementFromPoint(x, y)?.closest('.lane[data-lane]') ?? null;
   const mark = lane => board.querySelectorAll('.lane.drop').forEach(l => { if (l !== lane) l.classList.remove('drop'); });
 
+  // Double-click: the first click opens the side panel, which narrows the lanes, so the card has moved by the time the
+  // second click lands (the browser's dblclick then hits another card, the panel, or nothing). So remember the card
+  // the first press was on, and treat a second press close by in time and place as a double-click on that card,
+  // wherever it lands now; swallow that press and its click so it can't press whatever is under it now.
+  let last = null;
+  let quietUntil = 0;
+  const swallow = ev => { ev.stopPropagation(); ev.preventDefault(); };
+  const second = e => {
+    if (e.button !== 0) return;
+    const now = performance.now();
+    // a third quick press (a triple-click) right after a double-click mustn't open whatever is under it now
+    if (now < quietUntil) {
+      swallow(e);
+      window.addEventListener('click', swallow, { capture: true, once: true });
+      return;
+    }
+    if (last && now - last.t < 500 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 12) {
+      const id = last.id; last = null;
+      quietUntil = now + 400;
+      swallow(e);
+      window.addEventListener('click', swallow, { capture: true, once: true });
+      dotnet.invokeMethodAsync('OpenCardLarge', id);
+      return;
+    }
+    const card = e.target.closest?.('.call-card[data-id]');
+    last = card && board.contains(card) ? { id: card.dataset.id, t: now, x: e.clientX, y: e.clientY } : null;
+  };
+
   const down = e => {
     if (e.button !== 0) return;
     const card = e.target.closest('.call-card[data-id]');
@@ -55,12 +83,14 @@ export function init(board, dotnet) {
   const cancel = e => end(e, true);
   const key = e => { if (e.key === 'Escape' && drag) end(e, true); };
 
+  window.addEventListener('pointerdown', second, { capture: true });
   board.addEventListener('pointerdown', down);
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', up);
   window.addEventListener('pointercancel', cancel);
   window.addEventListener('keydown', key);
   boards.set(board, () => {
+    window.removeEventListener('pointerdown', second, { capture: true });
     board.removeEventListener('pointerdown', down);
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', up);

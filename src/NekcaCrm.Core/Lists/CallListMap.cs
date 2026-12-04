@@ -91,6 +91,14 @@ public sealed partial class CallListMap
     public bool Has(CallColumn c) => columns.ContainsKey(c);
 
     /// <summary>
+    /// "Additional Follow Up" is a single line of text (255 characters, no line breaks) on NEKCA's phone log, so the
+    /// appointment and later notes share one line, separated by <see cref="AppointmentTag.OneLineSeparator"/>, and
+    /// reminders are kept on each computer instead.
+    /// </summary>
+    public bool AdditionalIsOneLine => columns.GetValueOrDefault(CallColumn.AdditionalFollowUp) is { Type: ListColumnType.Text };
+    private string Separator => AdditionalIsOneLine ? AppointmentTag.OneLineSeparator : "\n";
+
+    /// <summary>
     /// The List's "Staff Caller Requested" person column takes only one person ("Allow multiple selections" is off in
     /// Lists), so only the first person picked would be saved.
     /// </summary>
@@ -100,6 +108,10 @@ public sealed partial class CallListMap
     /// <summary>The column a written field belongs to, as people see it ("PersonLookupId" → "Call Answered By").</summary>
     public string DisplayNameOf(string field) =>
         columns.Values.FirstOrDefault(c => c.Name == field || c.Name + "LookupId" == field)?.DisplayName ?? field;
+
+    /// <summary>"Additional Follow Up (multiple lines of text)": the column a written field belongs to, and its kind.</summary>
+    public string Describe(string field) =>
+        columns.Values.FirstOrDefault(c => c.Name == field || c.Name + "LookupId" == field) is { } col ? $"{col.DisplayName} ({col.Kind})" : field;
     private IReadOnlyList<string> Choices(CallColumn c) => columns.TryGetValue(c, out var col) ? col.Choices : [];
 
     /// <summary>The signed-in person as a staff member (matched by email).</summary>
@@ -304,7 +316,7 @@ public sealed partial class CallListMap
         if (text.Length == 0) yield break;
         var i = 1;
         var pending = new List<(DateTimeOffset At, Guid By, StringBuilder Text)>();
-        foreach (var raw in text.ReplaceLineEndings("\n").Split('\n'))
+        foreach (var raw in text.ReplaceLineEndings("\n").Split('\n').SelectMany(l => l.Split('¦')))
         {
             var line = raw.Trim();
             if (line.Length == 0 || AppointmentTag.IsTag(line) || ReminderTag.IsTag(line)) continue;
@@ -386,7 +398,9 @@ public sealed partial class CallListMap
         }
         var lines = call.Notes.Skip(1).Select(n => FormatNote(n.At, NameOf(n.By), n.Text)).Append(FormatNote(now, me.Name, text));
         // the appointment and reminder lines live in the same field: keep them
-        Set(f, CallColumn.AdditionalFollowUp, AppointmentTag.Set(ReminderTag.Put(string.Join("\n", lines), call.Reminders), call.Appointment));
+        var notes = string.Join(Separator, lines);
+        if (!AdditionalIsOneLine) notes = ReminderTag.Put(notes, call.Reminders);
+        SetLines(f, "more than one follow-up note", AppointmentTag.Set(notes, call.Appointment, Separator));
         SetPerson(f, CallColumn.FollowedUpBy, lookupForMe, me.Name);
         return f;
     }
@@ -397,18 +411,37 @@ public sealed partial class CallListMap
         if (!Has(CallColumn.AdditionalFollowUp))
             throw new ListException("The List has no \"Additional Follow Up\" column to keep appointments in.");
         var f = new Dictionary<string, object?>();
-        Set(f, CallColumn.AdditionalFollowUp, AppointmentTag.Set(Text(item, CallColumn.AdditionalFollowUp), appointment));
+        SetLines(f, "appointments", AppointmentTag.Set(Text(item, CallColumn.AdditionalFollowUp), appointment, Separator));
         return f;
     }
 
     /// <summary>Sets or clears <paramref name="who"/>'s reminder line in "Additional Follow Up", leaving the rest as it is.</summary>
     public Dictionary<string, object?> ReminderFields(ListItem item, string who, Reminder? reminder)
     {
-        if (!Has(CallColumn.AdditionalFollowUp))
-            throw new ListException("The List has no \"Additional Follow Up\" column to keep reminders in.");
         var f = new Dictionary<string, object?>();
-        Set(f, CallColumn.AdditionalFollowUp, ReminderTag.Set(Text(item, CallColumn.AdditionalFollowUp), who, reminder));
+        SetLines(f, "reminders", ReminderTag.Set(Text(item, CallColumn.AdditionalFollowUp), who, reminder));
         return f;
+    }
+
+    /// <summary>
+    /// Writes several lines (notes, appointment, reminders) to "Additional Follow Up", or says plainly why the List's
+    /// column can't take them, instead of SharePoint's bare "Invalid request".
+    /// </summary>
+    private void SetLines(Dictionary<string, object?> f, string what, string text)
+    {
+        if (!columns.TryGetValue(CallColumn.AdditionalFollowUp, out var col))
+            throw new ListException($"The List has no \"Additional Follow Up\" column to keep {what} in.");
+        var fix = $"In Lists, open the column's settings and make it \"Multiple lines of text\" (plain text) with \"Append changes to existing text\" off.";
+        if (col.ReadOnly || col.Type is not (ListColumnType.Text or ListColumnType.Note))
+            throw new ListException($"The List's \"{col.DisplayName}\" column is {col.Kind}, so it can't hold {what}. {fix}");
+        if (col.Type == ListColumnType.Text && text.Contains('\n'))
+            throw new ListException($"The List's \"{col.DisplayName}\" column is a {col.Kind}, so it can't hold {what}. {fix}");
+        if (col.Type == ListColumnType.Text && text.Length > (col.MaxLength ?? 255))
+            throw new ListException($"The List's \"{col.DisplayName}\" column is full: it holds {col.MaxLength ?? 255} characters and this would make it {text.Length}. "
+                + "Shorten what's there in Lists (or the note), or ask the List's owner to make it \"Multiple lines of text\".");
+        if (col.AppendOnly)
+            throw new ListException($"The List's \"{col.DisplayName}\" column has \"Append changes to existing text\" on, so the app can't keep {what} in it. {fix}");
+        f[col.Name] = text;
     }
 
     public Dictionary<string, object?> DetailFields(IReadOnlyList<Guid> requestedStaffIds, bool highImportance, bool fromVoicemail, Guid? serviceLocationId)

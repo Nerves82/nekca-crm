@@ -5,8 +5,24 @@ public enum ListColumnType { Text, Note, Choice, Person, Boolean, DateTime, Numb
 
 /// <summary>A List column: its internal name (what Graph uses in fields), the name people see, and its choices.</summary>
 /// <param name="Multi">A person or choice column that holds several values (people picker with "allow multiple", or choice checkboxes).</param>
-public sealed record ListColumn(string Name, string DisplayName, ListColumnType Type, IReadOnlyList<string> Choices, bool AllowsFillIn = false, bool ReadOnly = false, bool Multi = false)
+/// <param name="MaxLength">A single line of text's limit (SharePoint's is 255 unless set lower).</param>
+/// <param name="AppendOnly">A multi-line text column with "Append changes to existing text" on.</param>
+public sealed record ListColumn(string Name, string DisplayName, ListColumnType Type, IReadOnlyList<string> Choices, bool AllowsFillIn = false, bool ReadOnly = false, bool Multi = false,
+    int? MaxLength = null, bool AppendOnly = false)
 {
+    /// <summary>What kind of column this is, in the words Lists uses.</summary>
+    public string Kind => Type switch
+    {
+        ListColumnType.Text => $"single line of text, {MaxLength ?? 255} characters",
+        ListColumnType.Note => AppendOnly ? "multiple lines of text, append changes on" : "multiple lines of text",
+        ListColumnType.Choice => Multi ? "choice, several allowed" : "choice",
+        ListColumnType.Person => Multi ? "person, several allowed" : "person",
+        ListColumnType.Boolean => "yes/no",
+        ListColumnType.DateTime => "date and time",
+        ListColumnType.Number => "number",
+        _ => "a type the app doesn't write",
+    };
+
     public ListColumn(string name, string displayName, ListColumnType type) : this(name, displayName, type, []) { }
 }
 

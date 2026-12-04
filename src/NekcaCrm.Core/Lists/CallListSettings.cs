@@ -48,6 +48,13 @@ public sealed record CallListSettings
     public IReadOnlyList<string> MyDepartments { get; init; } = [];
     /// <summary>The service locations the person on this computer works at (ids), for "My location" on the board.</summary>
     public IReadOnlyList<string> MyLocations { get; init; } = [];
+    /// <summary>The board's filters as last left on this computer, put back when the app starts (null: never saved).</summary>
+    public SavedBoardFilter? BoardFilter { get; init; }
+    /// <summary>
+    /// Reminders set on this computer, by List row: the phone log's "Additional Follow Up" is a single line of text with
+    /// no room for them, and they're personal anyway.
+    /// </summary>
+    public IReadOnlyList<SavedReminder> Reminders { get; init; } = [];
 
     public static readonly string[] Permissions = ["Sites.Selected", "Sites.ReadWrite.All"];
 
@@ -112,3 +119,35 @@ public interface ICallListSettingsStore
     /// <summary>Connects to the List these settings name, to test them before switching over.</summary>
     IListClient Connect(CallListSettings settings);
 }
+
+/// <summary>
+/// The call board's filter chips and dropdowns as saved on this computer (not the search box or how far back the board
+/// reads: those start fresh each time).
+/// </summary>
+public sealed record SavedBoardFilter
+{
+    public bool ForMe { get; init; }
+    public bool OpenOnly { get; init; }
+    public bool MyDepartments { get; init; }
+    public bool MyLocations { get; init; }
+    public bool MyReminders { get; init; }
+    public string? DepartmentId { get; init; }
+    public string? ServiceLocationId { get; init; }
+
+    public static SavedBoardFilter From(NekcaCrm.Core.Model.CallFilter f) => new()
+    {
+        ForMe = f.ForMe, OpenOnly = f.OpenOnly, MyDepartments = f.MyDepartments, MyLocations = f.MyLocations, MyReminders = f.MyReminders,
+        DepartmentId = f.DepartmentId?.ToString(), ServiceLocationId = f.ServiceLocationId?.ToString(),
+    };
+
+    /// <summary>The saved filter on a fresh board; a department or location that no longer exists is dropped.</summary>
+    public NekcaCrm.Core.Model.CallFilter ToFilter(Func<Guid, bool> departmentExists, Func<Guid, bool> locationExists) => new()
+    {
+        ForMe = ForMe, OpenOnly = OpenOnly, MyDepartments = MyDepartments, MyLocations = MyLocations, MyReminders = MyReminders,
+        DepartmentId = Guid.TryParse(DepartmentId, out var d) && departmentExists(d) ? d : null,
+        ServiceLocationId = Guid.TryParse(ServiceLocationId, out var l) && locationExists(l) ? l : null,
+    };
+}
+
+/// <summary>A reminder kept on this computer for a List row (see <see cref="CallListSettings.Reminders"/>).</summary>
+public sealed record SavedReminder(int ItemId, DateTime Due, string For, string Note = "");

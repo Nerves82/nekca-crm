@@ -72,7 +72,14 @@ public sealed class GraphListClient(HttpClient http, CallListSettings settings, 
             IReadOnlyList<string> choices = [];
             var fillIn = false;
             var multi = false;
-            if (c.TryGetProperty("text", out var text)) type = text.Bool("allowMultipleLines") ? ListColumnType.Note : ListColumnType.Text;
+            int? maxLength = null;
+            var appendOnly = false;
+            if (c.TryGetProperty("text", out var text))
+            {
+                type = text.Bool("allowMultipleLines") ? ListColumnType.Note : ListColumnType.Text;
+                if (text.TryGetProperty("maxLength", out var max) && max.ValueKind == JsonValueKind.Number) maxLength = max.GetInt32();
+                appendOnly = text.Bool("appendChangesToExistingText");
+            }
             else if (c.TryGetProperty("choice", out var choice))
             {
                 type = ListColumnType.Choice;
@@ -88,7 +95,7 @@ public sealed class GraphListClient(HttpClient http, CallListSettings settings, 
             else if (c.TryGetProperty("boolean", out _)) type = ListColumnType.Boolean;
             else if (c.TryGetProperty("dateTime", out _)) type = ListColumnType.DateTime;
             else if (c.TryGetProperty("number", out _)) type = ListColumnType.Number;
-            result.Add(new ListColumn(c.Str("name") ?? "", c.Str("displayName") ?? "", type, choices, fillIn, c.Bool("readOnly"), multi));
+            result.Add(new ListColumn(c.Str("name") ?? "", c.Str("displayName") ?? "", type, choices, fillIn, c.Bool("readOnly"), multi, maxLength, appendOnly));
         }
         return result;
     }
