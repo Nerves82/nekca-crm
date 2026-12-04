@@ -110,3 +110,17 @@ On start the app first asks the List only for rows created in the last month (`$
 them, and reads the whole List in the background ("Last month loaded · getting older calls…" in the top bar). SharePoint
 answers that filter for Lists under 5,000 rows, or for bigger ones when **Created** is indexed (List settings >
 Indexed columns > Create a new index > Created). If it can't, the app reads everything first, as before.
+
+## Reminders (Dec 4)
+
+"🔔 Remind me" on a call sets a reminder for yourself (quick times or any time, plus an optional "what to check"). Like
+appointments, it's one line at the top of **Additional Follow Up**, one per person:
+
+```
+[REMIND 2026-12-05 09:00 | Lee Sample | Check the deposit came in]
+```
+
+While the call is open, a reminder keeps it on your board whatever its age, with a 🔔 on the card. Once it's due, the
+card is outlined, it comes first in its lane, and a banner on every page says so ("Show them" opens your reminders).
+"✓ Done" removes the line; "Later" moves it. Closing the call ends the reminder (the line stays, harmless). Removing the
+line in Lists removes the reminder.

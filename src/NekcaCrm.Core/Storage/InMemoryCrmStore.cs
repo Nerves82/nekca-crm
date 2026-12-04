@@ -497,6 +497,18 @@ public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore
         }
     }
 
+    public Task<CallView> SetReminderAsync(StaffMember me, Guid callId, Reminder? reminder)
+    {
+        lock (gate)
+        {
+            var (i, c) = RequireCall(me, callId);
+            var others = c.Reminders.Where(r => !r.IsFor(me));
+            c = c with { Reminders = reminder is null ? others.ToList() : [.. others, reminder with { For = me.Name }], UpdatedAt = Now };
+            calls[i] = c;
+            return Task.FromResult(new CallView(c, contacts[c.ContactId]));
+        }
+    }
+
     public Task<IReadOnlyList<Call>> GetCallsForContactAsync(StaffMember me, Guid contactId)
     {
         lock (gate)

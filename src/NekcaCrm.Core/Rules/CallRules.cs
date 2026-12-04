@@ -87,6 +87,21 @@ public static class CallRules
     /// <summary>Cards in every lane: newest call first (by when it came in).</summary>
     public static IEnumerable<CallView> Order(IEnumerable<CallView> calls) => calls.OrderByDescending(v => v.Call.ReceivedAt).ThenByDescending(v => v.Call.Number);
 
+    /// <summary>Like <see cref="Order"/>, with the calls whose reminder for me is due first (soonest due first).</summary>
+    public static IEnumerable<CallView> Order(IEnumerable<CallView> calls, StaffMember me, DateTime nowLocal) =>
+        calls.OrderBy(v => ReminderDue(v.Call, me, nowLocal) ? 0 : 1)
+            .ThenBy(v => ReminderDue(v.Call, me, nowLocal) ? MyReminder(v.Call, me)!.Due : DateTime.MaxValue)
+            .ThenByDescending(v => v.Call.ReceivedAt).ThenByDescending(v => v.Call.Number);
+
+    /// <summary>My reminder on a call that isn't closed yet (a closed call needs no more attention), or null.</summary>
+    public static Reminder? MyReminder(Call c, StaffMember me) => c.IsClosed ? null : c.Reminders.FirstOrDefault(r => r.IsFor(me));
+
+    /// <summary>True when my reminder on an open call has come due.</summary>
+    public static bool ReminderDue(Call c, StaffMember me, DateTime nowLocal) => MyReminder(c, me) is { } r && r.Due <= nowLocal;
+
+    /// <summary>The board filter the banner's reminders button opens: open calls I set a reminder on.</summary>
+    public static CallFilter MyRemindersFilter => new() { MyReminders = true, OpenOnly = true };
+
     /// <summary>The board shows this many days of calls at first; "Load older calls" adds this many more each time.</summary>
     public const int HistoryDays = 30;
 
@@ -104,7 +119,10 @@ public static class CallRules
         var c = v.Call;
         if (f.ForMe && !c.RequestedStaffIds.Contains(me.Id)) return false;
         if (f.OpenOnly && c.IsClosed) return false;
-        if (!InWindow(c, f.Since)) return false;
+        var reminded = MyReminder(c, me) is not null;
+        if (f.MyReminders && !reminded) return false;
+        // a call I'm reminded about stays on the board until it's closed or the reminder is done, however old it is
+        if (!InWindow(c, f.Since) && !reminded) return false;
         if (f.MyDepartments && !me.GroupIds.Contains(c.DepartmentId)) return false;
         if (f.MyLocations && !(c.ServiceLocationId is { } mine && me.LocationIds.Contains(mine))) return false;
         if (f.DepartmentId is { } d && c.DepartmentId != d) return false;

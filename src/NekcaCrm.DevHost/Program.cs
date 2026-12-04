@@ -44,6 +44,17 @@ sealed class PreviewListSettings(FakeCrmData data, bool useList) : ICallListSett
         // NEKCA_CRM_FAKE_ROWS=15000: a long-running phone log (made-up rows over the last 400 days), to check speed
         if (int.TryParse(Environment.GetEnvironmentVariable("NEKCA_CRM_FAKE_ROWS"), out var rows) && rows > 0)
             list.WithManyRows(TimeProvider.System.GetLocalNow(), rows, 400);
+        // made-up reminders for the front desk: one due, one later, one on a 45-day-old call (stays on the board)
+        var now = TimeProvider.System.GetLocalNow().DateTime;
+        string Remind(DateTime at, string note) => $"[REMIND {at:yyyy-MM-dd HH:mm} | Robin Frontdesk | {note}]";
+        var open = list.Items.Where(i => Equals(i.Fields.GetValueOrDefault("Call_x0020_Status"), "Attention Needed")).Select(i => i.Id).ToList();
+        if (open.Count > 1)
+        {
+            list.EditInLists(open[0], "Additional_x0020_Follow_x0020_Up", Remind(now.AddMinutes(-20), "Check the deposit came in"));
+            list.EditInLists(open[1], "Additional_x0020_Follow_x0020_Up", Remind(now.Date.AddDays(1).AddHours(9), ""));
+        }
+        var old45 = list.Items.FirstOrDefault(i => Equals(i.Fields.GetValueOrDefault("Reason_x0020_for_x0020_Call"), "Old test call from 45 days ago"));
+        if (old45 is not null) list.EditInLists(old45.Id, "Additional_x0020_Follow_x0020_Up", Remind(now.AddHours(-3), "Still waiting on paperwork"));
         // NEKCA_CRM_FAKE_ONE_PERSON=1: "Staff Caller Requested" with "Allow multiple selections" turned off in Lists
         if (Environment.GetEnvironmentVariable("NEKCA_CRM_FAKE_ONE_PERSON") == "1")
         {

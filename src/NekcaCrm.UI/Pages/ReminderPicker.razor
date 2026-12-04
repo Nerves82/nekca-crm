@@ -1,0 +1,68 @@
+@* Set a reminder for yourself in two clicks: when, and (optional) what to check. *@
+@inject CrmSession Session
+
+<div class="appt-picker remind-picker">
+    <div class="appt-row">
+        <span class="field-label">Remind me</span>
+        <div class="chips">
+            @foreach (var (label, at) in Choices())
+            {
+                <button type="button" class="pick @(due == at ? "on" : "")" @onclick="() => due = at">@label</button>
+            }
+            <input type="datetime-local" aria-label="Another time" step="300" value="@due.ToString("yyyy-MM-ddTHH:mm")" @onchange="SetDue" />
+        </div>
+    </div>
+    <div class="appt-row">
+        <span class="field-label">What to check</span>
+        <input class="remind-note" placeholder="Optional, e.g. Did the deposit come in?" maxlength="200" @bind="note" @bind:event="oninput" />
+    </div>
+    <div class="row actions">
+        <button class="primary" @onclick="Save">Set reminder · @CrmSession.When(due, Session.Now.DateTime)</button>
+        <button @onclick="Cancel">Cancel</button>
+    </div>
+</div>
+
+@code {
+    [Parameter] public Reminder? Initial { get; set; }
+    [Parameter] public EventCallback<Reminder> OnSave { get; set; }
+    [Parameter] public EventCallback Cancel { get; set; }
+
+    private DateTime due;
+    private string note = "";
+
+    protected override void OnInitialized()
+    {
+        (due, note) = Initial is { } r ? (r.Due, r.Note) : (Choices().ElementAt(2).At, "");
+    }
+
+    /// <summary>In 1 hour, in 3 hours, the next working morning, two working days, next Monday (all rounded to 5 minutes).</summary>
+    private IEnumerable<(string Label, DateTime At)> Choices()
+    {
+        var now = Session.Now.DateTime;
+        static DateTime Round(DateTime t) => new(t.Year, t.Month, t.Day, t.Hour, t.Minute / 5 * 5, 0);
+        yield return ("In 1 hour", Round(now.AddHours(1)));
+        yield return ("In 3 hours", Round(now.AddHours(3)));
+        var next = WorkingDay(now.Date, 1);
+        yield return (next == now.Date.AddDays(1) ? "Tomorrow 9 AM" : next.ToString("ddd") + " 9 AM", next.AddHours(9));
+        var two = WorkingDay(now.Date, 2);
+        yield return (two.ToString("ddd") + " 9 AM", two.AddHours(9));
+        var toMonday = ((int)DayOfWeek.Monday - (int)now.DayOfWeek + 7) % 7;
+        var monday = now.Date.AddDays(toMonday == 0 ? 7 : toMonday);
+        yield return ("Next Mon 9 AM", monday.AddHours(9));
+    }
+
+    private static DateTime WorkingDay(DateTime from, int days)
+    {
+        var d = from;
+        while (days > 0)
+        {
+            d = d.AddDays(1);
+            if (d.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)) days--;
+        }
+        return d;
+    }
+
+    private void SetDue(ChangeEventArgs e) { if (DateTime.TryParse(e.Value as string, out var d)) due = d; }
+
+    private Task Save() => OnSave.InvokeAsync(new Reminder(due, Session.Me.Name, note.Trim()));
+}

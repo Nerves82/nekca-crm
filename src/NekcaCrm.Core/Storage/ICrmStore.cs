@@ -117,6 +117,8 @@ public interface ICrmStore
     Task<CallView> UpdateCallAsync(StaffMember me, Guid callId, IReadOnlyList<Guid> requestedStaffIds, bool highImportance, bool fromVoicemail, Guid? serviceLocationId);
     /// <summary>Makes, changes (null clears) the appointment on a call.</summary>
     Task<CallView> SetAppointmentAsync(StaffMember me, Guid callId, Appointment? appointment);
+    /// <summary>Sets, moves or (null) clears my own reminder on a call.</summary>
+    Task<CallView> SetReminderAsync(StaffMember me, Guid callId, Reminder? reminder);
     /// <summary>The caller's calls, newest first.</summary>
     Task<IReadOnlyList<Call>> GetCallsForContactAsync(StaffMember me, Guid contactId);
 }
