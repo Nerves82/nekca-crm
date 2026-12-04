@@ -38,5 +38,5 @@ sealed class PreviewListSettings(FakeCrmData data, bool useList) : ICallListSett
     public CallListSettings Load() => settings;
     public void Save(CallListSettings s) => settings = s;
     // writes take as long as Microsoft 365's do, so the preview shows what staff will feel
-    public IListClient Connect(CallListSettings s) => new FakeListClient(TimeProvider.System, data) { WriteDelay = TimeSpan.FromSeconds(1.5) }.WithOldRows(TimeProvider.System.GetLocalNow());
+    public IListClient Connect(CallListSettings s) => new FakeListClient(TimeProvider.System, data) { WriteDelay = TimeSpan.FromSeconds(1.5), FullReadDelay = TimeSpan.FromSeconds(6) }.WithOldRows(TimeProvider.System.GetLocalNow());
 }

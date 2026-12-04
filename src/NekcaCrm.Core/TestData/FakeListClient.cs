@@ -30,6 +30,26 @@ public sealed class FakeListClient : IListClient
     public string? RefuseField { get; set; }
     /// <summary>How long each write takes, like Microsoft 365 does (the preview uses ~1.5 s; tests use none).</summary>
     public TimeSpan WriteDelay { get; set; }
+    /// <summary>How long reading the whole List takes (the preview shows the quick first look meanwhile).</summary>
+    public TimeSpan FullReadDelay { get; set; }
+    /// <summary>Tests: the whole-List read waits for this.</summary>
+    public TaskCompletionSource? HoldFullRead { get; set; }
+    /// <summary>False: act like a big List that can't filter by Created quickly.</summary>
+    public bool CanFilterRecent { get; set; } = true;
+    public int RecentRequests { get; private set; }
+
+    public Task<IReadOnlyList<ListItem>?> GetRecentAsync(DateTimeOffset since, CancellationToken ct = default)
+    {
+        Check();
+        lock (gate)
+        {
+            RecentRequests++;
+            IReadOnlyList<ListItem>? result = CanFilterRecent
+                ? items.Values.Where(i => (i["Call_x0020_Date_x0020_and_x0020_Time"] is string d && DateTimeOffset.TryParse(d, out var at) ? at : i.Modified) >= since).ToList()
+                : null;
+            return Task.FromResult(result);
+        }
+    }
 
     private void CheckWrite(IReadOnlyDictionary<string, object?> fields)
     {
@@ -136,9 +156,14 @@ public sealed class FakeListClient : IListClient
     public Task<IReadOnlyList<ListUser>> GetUsersAsync(CancellationToken ct = default) { Check(); return Task.FromResult<IReadOnlyList<ListUser>>(Users); }
     public Task<(string Name, string? Email)> GetMeAsync(CancellationToken ct = default) { Check(); return Task.FromResult(Me); }
 
-    public Task<ListChanges> GetChangesAsync(CancellationToken ct = default)
+    public async Task<ListChanges> GetChangesAsync(CancellationToken ct = default)
     {
         Check();
+        if (!sentAll)
+        {
+            if (HoldFullRead is { } hold) await hold.Task.WaitAsync(ct);
+            if (FullReadDelay > TimeSpan.Zero) await Task.Delay(FullReadDelay, ct);
+        }
         lock (gate)
         {
             ChangeRequests++;
@@ -148,7 +173,7 @@ public sealed class FakeListClient : IListClient
             sentAll = true;
             changed.Clear();
             deleted.Clear();
-            return Task.FromResult(result);
+            return result;
         }
     }
 

@@ -114,6 +114,26 @@ public sealed class GraphListClient(HttpClient http, CallListSettings settings, 
         return new ListChanges(all, [], Reset: true);
     }
 
+    public async Task<IReadOnlyList<ListItem>?> GetRecentAsync(DateTimeOffset since, CancellationToken ct = default)
+    {
+        var site = await SiteAsync(ct);
+        var list = await ListAsync(ct);
+        var filter = Uri.EscapeDataString($"fields/Created ge '{since.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}'");
+        string? url = $"{Items(site, list)}?$expand=fields&$filter={filter}&$top=999";
+        var recent = new List<ListItem>();
+        while (url is not null)
+        {
+            // "Created" isn't indexed on most Lists; SharePoint answers anyway for Lists under its 5,000-row limit,
+            // or when the List owner indexes Created. Otherwise we fall back to reading everything.
+            using var response = await SendAsync(HttpMethod.Get, url, null, ct, prefer: "HonorNonIndexedQueriesWarningMayFailRandomly");
+            if (!response.IsSuccessStatusCode) return null;
+            using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+            recent.AddRange(doc.RootElement.GetProperty("value").EnumerateArray().Select(ParseItem));
+            url = doc.RootElement.Str("@odata.nextLink");
+        }
+        return recent;
+    }
+
     private sealed class DeltaUnavailable : Exception;
 
     private async Task<ListChanges> DeltaAsync(string site, string list, CancellationToken ct)
@@ -290,7 +310,7 @@ public sealed class GraphListClient(HttpClient http, CallListSettings settings, 
         return await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
     }
 
-    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string url, object? body, CancellationToken ct)
+    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string url, object? body, CancellationToken ct, string? prefer = null)
     {
         string token;
         try { token = await getToken(ct); }
@@ -301,6 +321,7 @@ public sealed class GraphListClient(HttpClient http, CallListSettings settings, 
         {
             using var request = new HttpRequestMessage(method, url);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            if (prefer is not null) request.Headers.TryAddWithoutValidation("Prefer", prefer);
             if (body is not null) request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
             HttpResponseMessage response;
             try { response = await http.SendAsync(request, ct); }
