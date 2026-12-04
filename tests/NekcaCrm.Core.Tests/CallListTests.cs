@@ -176,6 +176,30 @@ public class CallListTests
     }
 
     [Fact]
+    public async Task A_requested_column_that_takes_one_person_is_reported_and_gets_only_the_first()
+    {
+        var several = await Make();
+        Assert.False(await ((IListStatuses)several.Store).OnePersonPerCallAsync());
+
+        const string col = "NEKCA_x0020_Staff_x0020_Caller_x0020_Requested";
+        var s = await Make(change: l =>
+        {
+            var i = l.Columns.FindIndex(c => c.Name == col);
+            l.Columns[i] = l.Columns[i] with { Multi = false };
+        });
+        Assert.True(await ((IListStatuses)s.Store).OnePersonPerCallAsync());
+        var dept = (await s.Store.GetGroupsAsync()).First(g => g.Name == "Housing");
+        var staff = (await s.Store.GetStaffAsync()).Where(x => x.Id != s.Me.Id).Take(2).ToList();
+        var view = await s.Store.LogCallAsync(s.Me, new CallEntry
+        {
+            Phone = "8025550142", CallerName = "Single Testperson", DepartmentId = dept.Id, Reason = "Test",
+            RequestedStaffIds = staff.Select(x => x.Id).ToList(),
+        });
+        // the List keeps one person, so the call shows the one that was saved
+        Assert.Equal([staff[0].Id], view.Call.RequestedStaffIds);
+    }
+
+    [Fact]
     public async Task Lanes_are_the_Lists_own_status_choices()
     {
         var s = await Make();
@@ -278,6 +302,36 @@ public class CallListTests
         s.Clock.Now += ListCallStore.RefreshAfter + TimeSpan.FromSeconds(1);
         await s.Store.GetBoardAsync(s.Me, All);
         Assert.Null(await s.Store.GetCallAsync(s.Me, first.Call.Id));
+    }
+
+    [Fact]
+    public async Task Rows_are_read_once_and_again_only_when_they_or_the_columns_change()
+    {
+        var s = await Make();
+        // (a call's notes list is made when its row is read, so the same list means it wasn't read again)
+        var board = await s.Store.GetBoardAsync(s.Me, All);
+        var (first, other) = (board[0], board[1]);
+        Assert.Same(first.Call.Notes, (await s.Store.GetCallAsync(s.Me, first.Call.Id))!.Call.Notes);
+
+        // the columns are read again after a minute; the same columns keep the calls already read
+        s.Clock.Now = Now + ListCallStore.ChoicesRefreshAfter + TimeSpan.FromSeconds(1);
+        await s.Store.GetBoardAsync(s.Me, All);
+        Assert.Same(first.Call.Notes, (await s.Store.GetCallAsync(s.Me, first.Call.Id))!.Call.Notes);
+
+        // a row changed in Lists is read again; the others aren't
+        s.List.EditInLists(first.Call.ListId!.Value, "Reason_x0020_for_x0020_Call", "Changed in Lists");
+        s.Clock.Now += ListCallStore.RefreshAfter + TimeSpan.FromSeconds(1);
+        await s.Store.GetBoardAsync(s.Me, All);
+        Assert.Equal("Changed in Lists", (await s.Store.GetCallAsync(s.Me, first.Call.Id))!.Call.Reason);
+        Assert.Same(other.Call.Notes, (await s.Store.GetCallAsync(s.Me, other.Call.Id))!.Call.Notes);
+
+        // a column change in Lists (a new status choice) reads every row again with the new choices
+        var i = s.List.Columns.FindIndex(c => c.Name == "Call_x0020_Status");
+        s.List.Columns[i] = s.List.Columns[i] with { Choices = [.. s.List.Columns[i].Choices, "Waiting on Caller"] };
+        s.Clock.Now += ListCallStore.ChoicesRefreshAfter + TimeSpan.FromSeconds(1);
+        await s.Store.GetBoardAsync(s.Me, All);
+        Assert.Contains("Waiting on Caller", await ((IListStatuses)s.Store).GetStatusChoicesAsync());
+        Assert.NotSame(other.Call.Notes, (await s.Store.GetCallAsync(s.Me, other.Call.Id))!.Call.Notes);
     }
 
     [Fact]

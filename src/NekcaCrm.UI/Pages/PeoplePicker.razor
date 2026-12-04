@@ -8,7 +8,11 @@
         <span class="person-chip">@Session.StaffName(id)<button type="button" class="link" aria-label="Remove @Session.StaffName(id)" @onclick="() => Remove(id)">×</button></span>
     }
     @if (Selected.Count == 0 && !open) { <span class="note none">Nobody in particular</span> }
-    <button type="button" class="add-person" aria-expanded="@open" @onclick="Toggle">+ Add person</button>
+    @if (Max is null || Selected.Count < Max)
+    {
+        <button type="button" class="add-person" aria-expanded="@open" @onclick="Toggle">+ Add person</button>
+    }
+    @if (Max is not null && LimitNote is { Length: > 0 } why) { <span class="note limit-note" role="note">@why</span> }
 
     @if (open)
     {
@@ -36,6 +40,10 @@
     [Parameter] public IReadOnlyList<Guid> Selected { get; set; } = [];
     [Parameter] public EventCallback<IReadOnlyList<Guid>> SelectedChanged { get; set; }
     [Parameter] public Guid? DepartmentId { get; set; }
+    /// <summary>At most this many people (null: no limit). Already-picked extras stay until removed.</summary>
+    [Parameter] public int? Max { get; set; }
+    /// <summary>Why there's a limit, shown beside the picker.</summary>
+    [Parameter] public string? LimitNote { get; set; }
 
     private bool open, focus;
     private string search = "";
@@ -77,6 +85,7 @@
     {
         open = false;
         search = "";
+        if (Max is { } max && Selected.Count >= max) return;
         if (!Selected.Contains(id)) await SelectedChanged.InvokeAsync([.. Selected, id]);
     }
 

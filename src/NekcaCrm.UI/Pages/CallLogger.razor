@@ -62,8 +62,8 @@
         </label>
         <details><summary>Add details</summary><textarea rows="2" @bind="details"></textarea></details>
         <div class="field">
-            <span class="field-label">Asked for (optional, any number of people)</span>
-            <PeoplePicker @bind-Selected="requested" DepartmentId="departmentId" />
+            <span class="field-label">Asked for (optional, @(Session.OnePersonPerCall ? "one person" : "any number of people"))</span>
+            <PeoplePicker @bind-Selected="requested" DepartmentId="departmentId" Max="@(Session.OnePersonPerCall ? 1 : null)" LimitNote="@CrmSession.OnePersonNote" />
         </div>
         <span class="field-label">Status</span>
         <div class="segmented compact" role="radiogroup" aria-label="Status">

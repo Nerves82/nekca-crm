@@ -79,27 +79,29 @@ else if (Session.CallSource is { } source)
 }
 
 <div class="board @(openId is not null || loggerOpen ? "with-panel" : "")" style="--lanes: @Lanes.Count" @ref="boardEl">
-    @foreach (var lane in Lanes)
+    @{ var lanes = Lanes; }
+    @foreach (var lane in lanes)
     {
         var inLane = calls.Where(v => lane.Holds(v.Call)).ToList();
         var cards = CallRules.Order(inLane.Where(v => CallRules.InWindow(v.Call, Session.HistorySince))).ToList();
         var older = inLane.Count - cards.Count;
+        var limit = shown.GetValueOrDefault(lane.Key, CardsAtFirst);
         <section class="lane @(lane.Closed ? "closed" : "")" aria-label="@lane.Title" data-lane="@lane.Key">
             <header>
                 <span>@lane.Title</span>
                 <span class="lane-tools">
-                    @if (Lanes.Count > 1)
+                    @if (lanes.Count > 1)
                     {
-                        <button class="lane-move" title="Move this lane left" aria-label="Move @lane.Title left" disabled="@(Lanes[0].Key == lane.Key)" @onclick="() => MoveLane(lane.Key, -1)">‹</button>
-                        <button class="lane-move" title="Move this lane right" aria-label="Move @lane.Title right" disabled="@(Lanes[^1].Key == lane.Key)" @onclick="() => MoveLane(lane.Key, 1)">›</button>
+                        <button class="lane-move" title="Move this lane left" aria-label="Move @lane.Title left" disabled="@(lanes[0].Key == lane.Key)" @onclick="() => MoveLane(lane.Key, -1)">‹</button>
+                        <button class="lane-move" title="Move this lane right" aria-label="Move @lane.Title right" disabled="@(lanes[^1].Key == lane.Key)" @onclick="() => MoveLane(lane.Key, 1)">›</button>
                     }
                     <span class="count">@cards.Count</span>
                 </span>
             </header>
-            @foreach (var v in cards)
+            @foreach (var v in cards.Take(limit))
             {
                 var c = v.Call;
-                <article class="call-card @(c.HighImportance ? "important" : "") @(openId == c.Id ? "open" : "")" tabindex="0" data-id="@c.Id"
+                <article @key="c.Id" class="call-card @(c.HighImportance ? "important" : "") @(openId == c.Id ? "open" : "")" tabindex="0" data-id="@c.Id"
                          title="Drag to another lane, click for details, or double-click for the large view"
                          @onclick="() => Open(c.Id)" @ondblclick="() => OpenLarge(c.Id)" @onkeydown="e => OnCardKey(e, c.Id)">
                     <div class="top"><span class="who">@v.Caller.DisplayName</span><span class="age" title="@c.ReceivedAt.ToLocalTime().ToString("g")">@CallRules.Age(c.ReceivedAt, Session.Now)</span></div>
@@ -123,6 +125,10 @@ else if (Session.CallSource is { } source)
                         @if (c.Notes.Count > 0) { <span class="flag" title="Follow-up notes">@c.Notes.Count note@(c.Notes.Count == 1 ? "" : "s")</span> }
                     </div>
                 </article>
+            }
+            @if (cards.Count > limit)
+            {
+                <button class="load-older" @onclick="() => ShowMore(lane.Key, limit)">Show @Math.Min(CardsAtFirst, cards.Count - limit) more <span class="sub-inline">(@(cards.Count - limit) not shown)</span></button>
             }
             @if (cards.Count == 0) { <p class="empty">@(lane.Closed && !Session.ListLanes ? $"Nothing in the last {Session.Board.ClosedDays} days." : $"Nothing in the last {Session.HistoryDays} days.")</p> }
             @if (older > 0)
@@ -207,6 +213,14 @@ else if (Session.CallSource is { } source)
             Session.PrefsChanged();
         }
     }
+    /// <summary>
+    /// A busy month is over a thousand calls; drawing them all made every refresh and click slow. Each lane shows its
+    /// newest <see cref="CardsAtFirst"/> and a button for more (search and filters still cover every call).
+    /// </summary>
+    private const int CardsAtFirst = 100;
+    private readonly Dictionary<string, int> shown = [];
+    private void ShowMore(string lane, int now) => shown[lane] = now + CardsAtFirst;
+
     private Guid? openId;
     private bool loggerOpen;
     private string? message;

@@ -89,6 +89,12 @@ public sealed partial class CallListMap
     }
 
     public bool Has(CallColumn c) => columns.ContainsKey(c);
+
+    /// <summary>
+    /// The List's "Staff Caller Requested" person column takes only one person ("Allow multiple selections" is off in
+    /// Lists), so only the first person picked would be saved.
+    /// </summary>
+    public bool OnePersonPerCall => columns.GetValueOrDefault(CallColumn.RequestedStaff) is { Type: ListColumnType.Person, Multi: false };
     public ListColumn? Column(CallColumn c) => columns.GetValueOrDefault(c);
 
     /// <summary>The column a written field belongs to, as people see it ("PersonLookupId" → "Call Answered By").</summary>

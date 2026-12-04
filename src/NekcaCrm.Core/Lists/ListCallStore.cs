@@ -22,6 +22,13 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
     private readonly Dictionary<int, ListItem> items = [];
     private readonly Dictionary<int, DateTimeOffset> loggedHere = [];
     private CallListMap? map;
+    /// <summary>What <see cref="map"/> was built from; a re-read that finds the same columns and people keeps the map.</summary>
+    private string mapInputs = "";
+    /// <summary>
+    /// Each row as a call, read once: a long phone log has thousands of rows, and turning them all into calls on every
+    /// refresh froze the screen. A row is read again only when it changes (a new <see cref="ListItem"/>) or the map does.
+    /// </summary>
+    private readonly Dictionary<int, (ListItem Item, CallListMap Map, CallView View)> reads = [];
     private DateTimeOffset mapAt = DateTimeOffset.MinValue;
     private (string Name, string? Email) whoAmI;
     private DateTimeOffset lastSync = DateTimeOffset.MinValue;
@@ -53,10 +60,21 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
             var columns = await list.GetColumnsAsync();
             var users = await list.GetUsersAsync();
             if (map is null) whoAmI = await list.GetMeAsync();
-            var m = new CallListMap(columns, users, await inner.GetGroupsAsync(), await inner.GetServiceLocationsAsync(), settings.IsAdmin);
+            var groups = await inner.GetGroupsAsync();
+            var locations = await inner.GetServiceLocationsAsync();
+            var inputs = MapInputs(columns, users, groups, locations);
+            if (map is not null && inputs == mapInputs)
+            {
+                // nothing changed in Lists: keep the map, so the calls already read stay read
+                mapAt = Now;
+                Problem = null;
+                return map;
+            }
+            var m = new CallListMap(columns, users, groups, locations, settings.IsAdmin);
             if (m.Missing.Count > 0)
                 throw new ListException($"The List \"{settings.ListName}\" is missing these columns: {string.Join(", ", m.Missing)}.");
             map = m;
+            mapInputs = inputs;
             mapAt = Now;
             Problem = null;
             return m;
@@ -69,6 +87,12 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
             throw new CrmException(ex.Message);
         }
     }
+
+    private static string MapInputs(IReadOnlyList<ListColumn> columns, IReadOnlyList<ListUser> users, IReadOnlyList<StaffGroup> groups, IReadOnlyList<ServiceLocation> locations) =>
+        string.Join("\n", columns.Select(c => $"{c.Name}|{c.DisplayName}|{c.Type}|{c.AllowsFillIn}|{c.ReadOnly}|{c.Multi}|{string.Join("\u001f", c.Choices)}"))
+        + "\n--\n" + string.Join("\n", users.Select(u => $"{u.LookupId}|{u.Name}|{u.Email}"))
+        + "\n--\n" + string.Join("\n", groups.Select(g => $"{g.Id}|{g.Name}|{g.Retired}"))
+        + "\n--\n" + string.Join("\n", locations.Select(l => $"{l.Id}|{l.Name}|{l.Retired}"));
 
     /// <summary>
     /// Reading a long phone log takes a while, so the first read asks only for the last month's rows (the board shows
@@ -145,10 +169,14 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
     /// <summary>Tests: wait for the background read of older rows.</summary>
     public Task HistoryLoaded => history ?? Task.CompletedTask;
 
+    /// <summary>
+    /// One List operation at a time, run off the screen's thread: reading and sorting thousands of rows must never
+    /// hold up typing or clicking.
+    /// </summary>
     private async Task<T> Locked<T>(Func<Task<T>> work)
     {
-        await gate.WaitAsync();
-        try { return await work(); }
+        await gate.WaitAsync().ConfigureAwait(false);
+        try { return await Task.Run(work).ConfigureAwait(false); }
         catch (ListException ex) { throw new CrmException(ex.Message); }
         finally { gate.Release(); }
     }
@@ -172,11 +200,28 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
 
     private async Task<IReadOnlyList<Contact>> SavedContactsAsync(StaffMember me) => await inner.SearchContactsAsync(me, null);
 
-    /// <summary>A List row as a call; the caller is the saved contact with that phone number when there is one.</summary>
-    private CallView View(CallListMap m, ListItem item, IReadOnlyList<Contact> saved)
+    /// <summary>Saved contacts by phone number (the first one with each number).</summary>
+    private static Dictionary<string, Contact> ByPhone(IReadOnlyList<Contact> saved)
     {
-        var v = m.Read(item);
-        var match = v.Caller.Phone is { } p ? saved.FirstOrDefault(c => c.Phone == p) : null;
+        var byPhone = new Dictionary<string, Contact>(StringComparer.Ordinal);
+        foreach (var c in saved)
+            if (c.Phone is { } p) byPhone.TryAdd(p, c);
+        return byPhone;
+    }
+
+    /// <summary>A List row as a call; the caller is the saved contact with that phone number when there is one.</summary>
+    private CallView View(CallListMap m, ListItem item, IReadOnlyList<Contact> saved) => View(m, item, ByPhone(saved));
+
+    private CallView View(CallListMap m, ListItem item, Dictionary<string, Contact> saved)
+    {
+        CallView v;
+        if (reads.TryGetValue(item.Id, out var r) && ReferenceEquals(r.Item, item) && ReferenceEquals(r.Map, m)) v = r.View;
+        else
+        {
+            v = m.Read(item);
+            reads[item.Id] = (item, m, v);
+        }
+        var match = v.Caller.Phone is { } p ? saved.GetValueOrDefault(p) : null;
         return match is null ? v with { CallerSaved = false } : new CallView(v.Call with { ContactId = match.Id }, match, true);
     }
 
@@ -184,14 +229,16 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
     private async Task<IReadOnlyList<CallView>> ViewsAsync(StaffMember me, bool force = false, bool sync = true)
     {
         var m = sync || items.Count == 0 ? await SyncAsync(force) : await MapAsync();
-        var saved = await SavedContactsAsync(me);
+        var saved = ByPhone(await SavedContactsAsync(me));
+        if (reads.Count > items.Count + 100)
+            foreach (var gone in reads.Keys.Where(id => !items.ContainsKey(id)).ToList()) reads.Remove(gone);
         return items.Values.Select(i => View(m, i, saved)).Where(v => CallRules.CanSee(me, v.Call)).ToList();
     }
 
     private async Task<(CallListMap Map, CallView View, int ItemId)> RequireAsync(StaffMember me, Guid callId)
     {
         var m = await SyncAsync();
-        var saved = await SavedContactsAsync(me);
+        var saved = ByPhone(await SavedContactsAsync(me));
         foreach (var i in items.Values)
             if (CallListMap.CallId(i.Id) == callId)
             {
@@ -308,6 +355,8 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
     // it. The List doesn't require a follow-up note to close a call, so neither does this.
 
     public Task<IReadOnlyList<string>> GetStatusChoicesAsync() => Locked(async () => (await MapAsync()).StatusChoices);
+
+    public Task<bool> OnePersonPerCallAsync() => Locked(async () => (await MapAsync()).OnePersonPerCall);
 
     public Task<CallView> SetStatusAsync(StaffMember me, Guid callId, string status, string? note = null) => Locked(async () =>
     {

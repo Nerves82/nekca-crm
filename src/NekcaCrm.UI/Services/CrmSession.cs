@@ -62,6 +62,7 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Cor
         Locations = await Store.GetServiceLocationsAsync();
         Board = await Store.GetBoardSettingsAsync();
         StatusChoices = await LoadStatusChoicesAsync();
+        OnePersonPerCall = await LoadOnePersonAsync();
         Me = (Staff.FirstOrDefault() ?? new StaffMember { Name = "Nobody" }) with { LocationIds = SavedMyLocations() };
         if (Store is ISignedInStore signedIn && await signedIn.GetSignedInAsync() is { } person)
         {
@@ -101,6 +102,7 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Cor
         Locations = await Store.GetServiceLocationsAsync();
         Board = await Store.GetBoardSettingsAsync();
         StatusChoices = await LoadStatusChoicesAsync();
+        OnePersonPerCall = await LoadOnePersonAsync();
         if (LastDepartmentId is { } d && Groups.All(g => g.Id != d || g.Retired)) LastDepartmentId = null;
         if (LastLocationId is { } l && Locations.All(x => x.Id != l || x.Retired)) LastLocationId = null;
         Notify();
@@ -115,9 +117,25 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Cor
     {
         if (Store is not IListStatuses) return;
         StatusChoices = await LoadStatusChoicesAsync();
+        OnePersonPerCall = await LoadOnePersonAsync();
         Staff = await Store.GetStaffAsync();
         Groups = await Store.GetGroupsAsync();
         Locations = await Store.GetServiceLocationsAsync();
+    }
+
+    /// <summary>
+    /// On a List whose "Staff Caller Requested" column has "Allow multiple selections" turned off: only one person can be
+    /// asked for, so the pickers stop at one and say why (instead of quietly saving only the first).
+    /// </summary>
+    public bool OnePersonPerCall { get; private set; }
+
+    public const string OnePersonNote = "The phone log List takes one person here right now. To ask for several, turn on \"Allow multiple selections\" for its Staff Caller Requested column in Lists.";
+
+    private async Task<bool> LoadOnePersonAsync()
+    {
+        if (Store is not IListStatuses list) return false;
+        try { return await list.OnePersonPerCallAsync(); }
+        catch (CrmException) { return OnePersonPerCall; }
     }
 
     private async Task<IReadOnlyList<string>> LoadStatusChoicesAsync()

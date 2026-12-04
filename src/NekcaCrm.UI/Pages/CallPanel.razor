@@ -51,7 +51,7 @@
         <div class="edit">
             <div class="field">
                 <span class="field-label">Asked for</span>
-                <PeoplePicker @bind-Selected="requested" @bind-Selected:after="SaveChanges" DepartmentId="c.DepartmentId" />
+                <PeoplePicker @bind-Selected="requested" @bind-Selected:after="SaveChanges" DepartmentId="c.DepartmentId" Max="@(Session.OnePersonPerCall ? 1 : null)" LimitNote="@CrmSession.OnePersonNote" />
             </div>
             <label>Service location
                 <select @bind="locationId" @bind:after="SaveChanges">

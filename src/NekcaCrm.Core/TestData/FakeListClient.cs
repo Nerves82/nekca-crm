@@ -147,6 +147,47 @@ public sealed class FakeListClient : IListClient
         return this;
     }
 
+    /// <summary>
+    /// A long-running phone log for checking speed: <paramref name="count"/> made-up rows spread over the last
+    /// <paramref name="days"/> days (fake names, 555 numbers), most of them closed, some with follow-up notes.
+    /// </summary>
+    public FakeListClient WithManyRows(DateTimeOffset now, int count, int days)
+    {
+        var r = new Random(7);
+        string[] first = ["Testy", "Sample", "Fakey", "Demo", "Placeholder"];
+        string[] last = ["Testcaller", "Example", "Specimen", "Dummyfield", "Trialworth"];
+        string[] reasons = ["Needs a call back", "Question about application status", "Delivery hasn't come yet", "Rent help question", "Food shelf hours"];
+        string[] towns = ["Newport", "Derby", "Hardwick", "Lyndonville", "Island Pond"];
+        for (var n = 0; n < count; n++)
+        {
+            var id = nextId++;
+            var at = now.AddMinutes(-r.Next(days * 24 * 60));
+            var open = r.Next(12) == 0;
+            var f = new Dictionary<string, object?>
+            {
+                ["Title"] = (5000 + id).ToString(),
+                ["Call_x0020_Answered_x0020_ByLookupId"] = Users[r.Next(Users.Count)].LookupId.ToString(),
+                ["Call_x0020_Date_x0020_and_x0020_Time"] = at.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                ["Department"] = DepartmentChoices[r.Next(DepartmentChoices.Length)],
+                ["Name_x0020_of_x0020_Caller"] = $"{first[r.Next(first.Length)]} {last[r.Next(last.Length)]}{r.Next(400)}",
+                ["Caller_x0020_Phone_x0020_Number"] = $"(802) 555-{r.Next(10000):0000}",
+                ["Town_x0020_of_x0020_Caller"] = towns[r.Next(towns.Length)],
+                ["Reason_x0020_for_x0020_Call"] = reasons[r.Next(reasons.Length)],
+                ["Call_x0020_Status"] = open ? "Attention Needed" : StatusChoices[r.Next(2) * 2],
+                ["Service_x0020_Location"] = new[] { "North", "South", "IP/ Canaan" }[r.Next(3)],
+                ["NEKCA_x0020_Staff_x0020_Caller_x0020_RequestedLookupId"] = new[] { Users[r.Next(Users.Count)].LookupId.ToString() },
+            };
+            if (!open || r.Next(2) == 0)
+            {
+                f["Follow_x0020_Up_x0020_Note"] = "Called back, left a message";
+                f["Followed_x0020_Up_x0020_ByLookupId"] = Users[r.Next(Users.Count)].LookupId.ToString();
+                f["Additional_x0020_Follow_x0020_Up"] = $"{at.AddDays(1):M/d/yyyy} Spoke with caller, all set";
+            }
+            items[id] = new ListItem(id, f, at.AddHours(r.Next(48)));
+        }
+        return this;
+    }
+
     private void Check()
     {
         if (FailWith is not null) throw new ListException(FailWith);
