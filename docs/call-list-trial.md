@@ -134,10 +134,23 @@ separated by ` ¦ `, for example:
 If a note or appointment would take it past the column's limit (255 characters), the app says the column is full and
 saves nothing; shorten what's there in Lists. Line breaks typed in Lists are read as separators too.
 
+## Follow-up notes in Follow Up Note (Dec 4)
+
+Every note goes at the top of the phone log's **Follow Up Note** (multiple lines of text, append off), newest first, one
+per line, and **Followed Up By** is set:
+
+    [Sevren Brewer - 12/04/26 3:15 PM {Called back, left a message}]
+    [Pat Example - 12/04/26 9:05 AM {Left a voicemail}]
+
+So everyone sees every note in Lists too. Text in the column that isn't in this form (typed in Lists, or written before
+this) is shown as the oldest note. Tags typed by hand are read too (the time is optional). Older note lines in
+Additional Follow Up are still shown. If Follow Up Note were a single line of text, notes would be separated by spaces
+and the app says when it's full (255 characters).
+
 ## Call extras database (Dec 4)
 
-The phone log's columns can't be changed, so what the app adds to a call (later follow-up notes, the appointment,
-reminders) is kept in Azure SQL: **Settings > Call log source > Call extras database** (server + database; DEV,
+The phone log's columns can't be changed, so the appointment and reminders are kept in Azure SQL (notes stay in the
+phone log, above; notes saved in the database before that are still shown): **Settings > Call log source > Call extras database** (server + database; DEV,
 nekca-client-server / nekca_client, for now). The phone log stays the record of the call itself.
 
 - Tables in their own schema, `calllog` (with `calllog.SchemaVersion`, separate from Fuel Intake's `crm.*` scripts in the
@@ -145,8 +158,7 @@ nekca-client-server / nekca_client, for now). The phone log stays the record of 
   a rowversion for change tracking), `CallNote` (one row per note), `CallReminder` (one per person per call).
 - Each call is keyed by the phone log (`CallListSettings.PhoneLogKey`: site + List name, lower case, so the TEST List and
   the real one never mix) and the phone log row's SharePoint item ID.
-- The first note still goes in the phone log's **Follow Up Note**; later notes go to the database (no length limit), and
-  the phone log's **Followed Up By** is still set. Appointments and reminders go to the database; reminders are shared
+- Appointments and reminders go to the database; reminders are shared
   (they follow you to any computer and others see them). An older `[APPT …]`/`[REMIND …]` line in the phone log, or a
   reminder kept on the computer, is taken out when it's replaced.
 - Each person signs in with their own Microsoft account ("Active Directory Interactive", remembered like Fuel Intake's,

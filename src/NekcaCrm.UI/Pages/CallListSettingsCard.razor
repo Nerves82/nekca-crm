@@ -66,11 +66,11 @@
     <section class="card form">
         <h2>Call extras database</h2>
         <p class="note">
-            Where the app keeps what the phone log has no room for: later follow-up notes (no 255-character limit), the
-            appointment, and reminders (shared, so they follow you to any computer). The phone log stays the record of the
-            call; these are linked to its rows. It's NEKCA's Azure SQL database (the DEV one for now, the same as Fuel
+            Where the app keeps the appointment and reminders (shared, so they follow you to any computer); the phone log
+            has no columns for them. Follow-up notes stay in the phone log's "Follow Up Note", newest first. The phone log
+            stays the record of the call; these are linked to its rows. It's NEKCA's Azure SQL database (the DEV one for now, the same as Fuel
             Intake's), and each person signs in with their own Microsoft account, so everyone using the call log needs
-            access to it. Leave both empty to keep these in the phone log's "Additional Follow Up".
+            access to it. Leave both empty to keep the appointment in the phone log's "Additional Follow Up" and reminders on each computer.
         </p>
         <label>Server <input @bind="form.ExtrasServer" placeholder="nekca-client-server.database.windows.net" /></label>
         <label>Database <input @bind="form.ExtrasDatabase" placeholder="nekca_client" /></label>

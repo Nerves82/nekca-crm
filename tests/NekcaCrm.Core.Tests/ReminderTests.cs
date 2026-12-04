@@ -124,13 +124,15 @@ public class AdditionalFollowUpColumnTests
     private static readonly DateTimeOffset Now = new(2026, 12, 4, 15, 0, 0, TimeSpan.Zero);
     private const string Col = "Additional_x0020_Follow_x0020_Up";
 
-    private static async Task<(ListCallStore Store, StaffMember Me, Call Call)> Make(Func<ListColumn, ListColumn> change)
+    private static async Task<(ListCallStore Store, StaffMember Me, Call Call)> Make(Func<ListColumn, ListColumn> change, Func<ListColumn, ListColumn>? followUpNote = null)
     {
         var data = FakeCrmData.Generate(Now);
         var clock = new FixedClock(Now);
         var list = new FakeListClient(clock, data) { CanFilterRecent = false };
         var i = list.Columns.FindIndex(c => c.Name == Col);
         list.Columns[i] = change(list.Columns[i]);
+        var n = list.Columns.FindIndex(c => c.Name == "Follow_x0020_Up_x0020_Note");
+        if (followUpNote is not null) list.Columns[n] = followUpNote(list.Columns[n]);
         var store = new ListCallStore(new InMemoryCrmStore(clock, data with { Calls = [] }), list, new CallListSettings { UseList = true, ListName = "Phone Log TEST" }, clock);
         var me = (await store.GetSignedInAsync())!;
         var call = (await store.GetBoardAsync(me, new CallFilter { ClosedDays = 30 })).First(v => !v.Call.IsClosed).Call;
@@ -151,13 +153,21 @@ public class AdditionalFollowUpColumnTests
         ex = await Assert.ThrowsAsync<CrmException>(() => choice.Store.SetAppointmentAsync(choice.Me, choice.Call.Id, new Appointment(Soon.Due, 30)));
         Assert.Contains("is choice", ex.Message);
 
-        // later follow-up notes on a column that can't take them (e.g. append-only) say the same
-        var noted = await Record.ExceptionAsync(async () =>
-        {
-            await append.Store.AddCallNoteAsync(append.Me, append.Call.Id, "First try");
-            await append.Store.AddCallNoteAsync(append.Me, append.Call.Id, "Second try");
-        });
-        Assert.Contains("Multiple lines of text", Assert.IsType<CrmException>(noted).Message);
+    }
+
+    [Fact]
+    public async Task A_follow_up_note_column_that_cant_take_notes_says_so()
+    {
+        var append = await Make(c => c, f => f with { AppendOnly = true });
+        var ex = await Assert.ThrowsAsync<CrmException>(() => append.Store.AddCallNoteAsync(append.Me, append.Call.Id, "First try"));
+        Assert.Contains("Append changes to existing text", ex.Message);
+
+        var single = await Make(c => c, f => f with { Type = ListColumnType.Text, MaxLength = 255 });
+        await single.Store.AddCallNoteAsync(single.Me, single.Call.Id, "First try");
+        var v = await single.Store.AddCallNoteAsync(single.Me, single.Call.Id, "Second try");
+        Assert.Equal(["First try", "Second try"], v.Call.Notes.TakeLast(2).Select(n => n.Text));
+        ex = await Assert.ThrowsAsync<CrmException>(() => single.Store.AddCallNoteAsync(single.Me, single.Call.Id, new string('x', 200)));
+        Assert.Contains("is full", ex.Message);
     }
 
     private sealed class Prefs : ICallListSettingsStore
@@ -209,18 +219,20 @@ public class AdditionalFollowUpColumnTests
         Assert.Empty(v.Call.Reminders);
         Assert.DoesNotContain("REMIND", Additional());
 
-        // appointment and notes on one line, no line breaks
+        // the appointment on the one line; notes go to Follow Up Note and leave it alone
         v = await store.SetAppointmentAsync(me, call.Id, new Appointment(Soon.Due, 30));
         Assert.NotNull(v.Call.Appointment);
+        var withAppt = Additional();
         await store.AddCallNoteAsync(me, call.Id, "First try");
         v = await store.AddCallNoteAsync(me, call.Id, "Second try");
-        Assert.DoesNotContain('\n', Additional());
-        Assert.Contains(" ¦ ", Additional());
+        Assert.Equal(withAppt, Additional());
         Assert.NotNull(v.Call.Appointment);
         Assert.Contains(v.Call.Notes, n => n.Text.Contains("Second try"));
 
-        // full: a plain message
-        var ex = await Assert.ThrowsAsync<CrmException>(() => store.AddCallNoteAsync(me, call.Id, new string('x', 250)));
+        // an appointment that won't fit: a plain message
+        list.EditInLists(itemId, Col, new string('x', 240));
+        await store.RefreshAsync();
+        var ex = await Assert.ThrowsAsync<CrmException>(() => store.SetAppointmentAsync(me, call.Id, new Appointment(Soon.Due, 30, "North")));
         Assert.Contains("is full", ex.Message);
         Assert.Contains("255", ex.Message);
     }

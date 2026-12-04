@@ -460,18 +460,9 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
         return fields;
     }
 
-    /// <summary>
-    /// The first note goes in the phone log's "Follow Up Note". Later ones go in the call extras database when there is one (and
-    /// the phone log just records who followed up), otherwise in "Additional Follow Up". Returns the phone log fields.
-    /// </summary>
-    private async Task<Dictionary<string, object?>> NoteAsync(CallListMap m, CallView v, int itemId, StaffMember me, string text)
-    {
-        var lookup = m.LookupForEmail(me.Email);
-        if (extras is null || v.Call.Notes.Count == 0 && m.Has(CallColumn.FollowUpNote))
-            return m.NoteFields(v.Call, me, lookup, Now, text);
-        await SaveExtrasAsync(x => x.AddNoteAsync(PhoneLog, itemId, v.Call.Number, new CallExtraNote(Guid.NewGuid(), Now, me.Name, me.Email, text.Trim())));
-        return m.FollowedUpByFields(lookup, me.Name);
-    }
+    /// <summary>Notes go at the top of the phone log's "Follow Up Note", where everyone sees them in Lists too.</summary>
+    private Task<Dictionary<string, object?>> NoteAsync(CallListMap m, CallView v, int itemId, StaffMember me, string text) =>
+        Task.FromResult(m.NoteFields(items[itemId], v.Call, me, m.LookupForEmail(me.Email), Now, text.Trim()));
 
     public Task<CallView> UpdateCallAsync(StaffMember me, Guid callId, IReadOnlyList<Guid> requestedStaffIds, bool highImportance, bool fromVoicemail, Guid? serviceLocationId) =>
         Locked(async () =>

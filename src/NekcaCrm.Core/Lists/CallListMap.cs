@@ -132,9 +132,10 @@ public sealed partial class CallListMap
         var received = Date(item, CallColumn.ReceivedAt) ?? item.Modified;
 
         var notes = new List<CallNote>();
-        if (Text(item, CallColumn.FollowUpNote) is { Length: > 0 } first)
-            notes.Add(new CallNote(StableId("note", $"{item.Id}/0"), followedUpBy ?? Guid.Empty, item.Modified, first));
+        notes.AddRange(FollowUpNotes(item, followedUpBy, received));
         notes.AddRange(ParseAdditional(item.Id, Text(item, CallColumn.AdditionalFollowUp), received));
+        // notes tagged in Follow Up Note and older lines in Additional Follow Up: in the order they were written
+        if (notes.Count > 1) notes = [.. notes.Select((n, i) => (n, i)).OrderBy(x => x.n.At).ThenBy(x => x.i).Select(x => x.n)];
 
         var statusText = Text(item, CallColumn.Status);
         var status = StatusFor(statusText);
@@ -304,6 +305,27 @@ public sealed partial class CallListMap
 
     // ---------- notes ----------
 
+    /// <summary>
+    /// The notes in "Follow Up Note": tagged ones (<see cref="NoteTag"/>), oldest first, after any untagged text (the
+    /// note written in Lists or before the app tagged them, by whoever "Followed Up By" says).
+    /// </summary>
+    private IEnumerable<CallNote> FollowUpNotes(ListItem item, Guid? followedUpBy, DateTimeOffset received)
+    {
+        var (tagged, other) = NoteTag.Parse(Text(item, CallColumn.FollowUpNote));
+        if (other is not null)
+            yield return new CallNote(StableId("note", $"{item.Id}/0"), tagged.Count == 0 ? followedUpBy ?? Guid.Empty : Guid.Empty, tagged.Count == 0 ? item.Modified : received, other);
+        // written newest first; the note number counts from the oldest, so a note keeps its id as more are added
+        var i = 0;
+        foreach (var n in tagged.Reverse())
+        {
+            var at = n.At == DateTime.MinValue ? received : new DateTimeOffset(n.At, received.ToLocalTime().Offset);
+            yield return new CallNote(StableId("note", $"{item.Id}/f{i++}"), Staff.FirstOrDefault(s => Same(s.Name, n.Who))?.Id ?? StableId("name", n.Who), at, n.Text);
+        }
+    }
+
+    /// <summary>Follow Up Note is a single line of text (255 characters), so notes are separated by spaces and soon fill it.</summary>
+    public bool FollowUpNoteIsOneLine => columns.GetValueOrDefault(CallColumn.FollowUpNote) is { Type: ListColumnType.Text };
+
     /// <summary>"Dec 2 3:04 PM · Pat Example: Called back" — one line per note after the first, in "Additional Follow Up".</summary>
     [GeneratedRegex(@"^(?<when>[A-Z][a-z]{2} \d{1,2} \d{1,2}:\d{2} [AP]M) · (?<who>[^:]{1,80}): (?<text>.*)$")]
     private static partial Regex NoteLine();
@@ -390,23 +412,33 @@ public sealed partial class CallListMap
         return f;
     }
 
-    /// <summary>Fields after adding a note: the first goes in "Follow Up Note", later ones are lines in "Additional Follow Up".</summary>
-    public Dictionary<string, object?> NoteFields(Call call, StaffMember me, int? lookupForMe, DateTimeOffset now, string text)
+    /// <summary>
+    /// Fields after adding a note: it goes at the top of "Follow Up Note" (<see cref="NoteTag"/>), and "Followed Up By"
+    /// is set. A List without "Follow Up Note" gets it as a line in "Additional Follow Up" instead.
+    /// </summary>
+    public Dictionary<string, object?> NoteFields(ListItem item, Call call, StaffMember me, int? lookupForMe, DateTimeOffset now, string text)
     {
         var f = new Dictionary<string, object?>();
-        var first = call.Notes.Count == 0 || !Has(CallColumn.AdditionalFollowUp);
-        if (first && Has(CallColumn.FollowUpNote))
+        if (columns.TryGetValue(CallColumn.FollowUpNote, out var col))
         {
-            var existing = call.Notes.Count == 0 ? "" : call.Notes[0].Text + " ";
-            Set(f, CallColumn.FollowUpNote, (existing + text.Trim()).Trim());
+            var fix = "In Lists, the column's settings would need \"Multiple lines of text\" (plain text) with \"Append changes to existing text\" off.";
+            if (col.ReadOnly || col.Type is not (ListColumnType.Text or ListColumnType.Note))
+                throw new ListException($"The List's \"{col.DisplayName}\" column is {col.Kind}, so the app can't add notes to it. {fix}");
+            if (col.AppendOnly)
+                throw new ListException($"The List's \"{col.DisplayName}\" column has \"Append changes to existing text\" on, so the app can't add notes to it. {fix}");
+            var value = NoteTag.Prepend(Text(item, CallColumn.FollowUpNote), now.ToLocalTime().DateTime, me.Name, text, FollowUpNoteIsOneLine ? " " : "\n");
+            if (FollowUpNoteIsOneLine && value.Length > (col.MaxLength ?? 255))
+                throw new ListException($"The List's \"{col.DisplayName}\" column is full: it holds {col.MaxLength ?? 255} characters and this note would make it {value.Length}. "
+                    + "Shorten the note, or what's there in Lists.");
+            f[col.Name] = value;
             SetPerson(f, CallColumn.FollowedUpBy, lookupForMe, me.Name);
             return f;
         }
-        var lines = call.Notes.Skip(1).Select(n => FormatNote(n.At, NameOf(n.By), n.Text)).Append(FormatNote(now, me.Name, text));
+        var lines = call.Notes.Select(n => FormatNote(n.At, NameOf(n.By), n.Text)).Append(FormatNote(now, me.Name, text));
         // the appointment and reminder lines live in the same field: keep them
         var notes = string.Join(Separator, lines);
         if (!AdditionalIsOneLine) notes = ReminderTag.Put(notes, call.Reminders);
-        SetLines(f, "more than one follow-up note", AppointmentTag.Set(notes, call.Appointment, Separator));
+        SetLines(f, "follow-up notes", AppointmentTag.Set(notes, call.Appointment, Separator));
         SetPerson(f, CallColumn.FollowedUpBy, lookupForMe, me.Name);
         return f;
     }
