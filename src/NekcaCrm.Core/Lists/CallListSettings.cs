@@ -46,6 +46,8 @@ public sealed record CallListSettings
     /// know who is in which department, so each person picks theirs.
     /// </summary>
     public IReadOnlyList<string> MyDepartments { get; init; } = [];
+    /// <summary>The service locations the person on this computer works at (ids), for "My location" on the board.</summary>
+    public IReadOnlyList<string> MyLocations { get; init; } = [];
 
     public static readonly string[] Permissions = ["Sites.Selected", "Sites.ReadWrite.All"];
 

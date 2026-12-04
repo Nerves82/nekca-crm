@@ -117,6 +117,8 @@ public sealed record CallFilter
     public bool OpenOnly { get; init; }
     /// <summary>Only calls for my departments (otherwise every call I may see).</summary>
     public bool MyDepartments { get; init; }
+    /// <summary>Only calls at my service locations (calls with no location are hidden too).</summary>
+    public bool MyLocations { get; init; }
     public Guid? DepartmentId { get; init; }
     public Guid? ServiceLocationId { get; init; }
     /// <summary>Phone digits, caller name, reason or call number.</summary>

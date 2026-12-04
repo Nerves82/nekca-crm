@@ -12,6 +12,8 @@ public sealed record StaffMember
     public string Name { get; init; } = "";
     public string? Email { get; init; }
     public IReadOnlySet<Guid> GroupIds { get; init; } = new HashSet<Guid>();
+    /// <summary>The service locations this person works at (North, South…), for "My location" on the call board.</summary>
+    public IReadOnlySet<Guid> LocationIds { get; init; } = new HashSet<Guid>();
     /// <summary>Admins see every contact and call, manage lists, and may reveal SSNs.</summary>
     public bool IsAdmin { get; init; }
     /// <summary>Front desk: answers the phone for every department, so sees every call and caller.</summary>

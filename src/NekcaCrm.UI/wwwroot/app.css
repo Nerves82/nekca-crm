@@ -254,8 +254,8 @@ table.list tr.picked td { background: var(--soft); }
 .chip.edit-mine { padding-left: 10px; padding-right: 10px; }
 .choose-mine { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0; padding: 10px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
 .choose-mine .dept-pills { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 100%; }
-.choose-mine .dept { font-size: 14px; padding: 4px 12px; cursor: pointer; opacity: .55; }
-.choose-mine .dept.picked { opacity: 1; font-weight: 600; box-shadow: 0 0 0 2px currentColor inset; }
+.choose-mine .dept, .choose-mine .loc { font-size: 14px; padding: 4px 12px; cursor: pointer; opacity: .55; }
+.choose-mine .dept.picked, .choose-mine .loc.picked { opacity: 1; font-weight: 600; box-shadow: 0 0 0 2px currentColor inset; }
 .appt-picker { border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: grid; gap: 8px; }
 .appt-row { display: grid; gap: 4px; }
 .appt-row .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -271,3 +271,17 @@ table.list tr.picked td { background: var(--soft); }
 .appt-flag.today { background: #4b53bc; color: #fff; }
 .appt-flag.past { background: transparent; color: var(--muted); font-weight: 400; text-decoration: line-through; }
 @media (prefers-color-scheme: dark) { .appt-flag { background: #2a2d55; color: #c3c7f7; } }
+
+/* Service location pills: solid fill and squarer corners, so they never read as a department */
+.loc { padding: 0 8px; border-radius: 5px; border: 1px solid transparent; font-weight: 600; color: #fff; background: #5b6470; }
+.choose-mine .loc { cursor: pointer; }
+.choose-mine .loc.picked { box-shadow: 0 0 0 2px var(--fg); }
+.loc.loc-c0 { background: #1f6fb2; }
+.loc.loc-c1 { background: #b4462b; }
+.loc.loc-c2 { background: #2f7d3a; }
+.loc.loc-c3 { background: #7a4fb0; }
+.loc.loc-c4 { background: #a86a00; }
+.loc.loc-c5 { background: #13807a; }
+.loc.loc-c6 { background: #b02f6e; }
+.loc.loc-c7 { background: #4a5a8a; }
+.loc.loc-none { background: transparent; color: var(--muted); border: 1px dashed currentColor; font-weight: normal; }

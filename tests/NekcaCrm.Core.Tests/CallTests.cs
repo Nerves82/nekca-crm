@@ -258,6 +258,24 @@ public class CallStoreTests
     }
 
     [Fact]
+    public async Task My_location_shows_only_calls_at_my_locations()
+    {
+        var (store, d, _) = Make();
+        var admin = Named(d, "Admin");
+        var north = d.ServiceLocations[0];
+        var south = d.ServiceLocations[1];
+        var me = admin with { LocationIds = new HashSet<Guid> { north.Id } };
+        var all = await store.GetBoardAsync(me, new CallFilter { ClosedDays = 3650 });
+        Assert.Contains(all, v => v.Call.ServiceLocationId == south.Id);
+        var mine = await store.GetBoardAsync(me, new CallFilter { ClosedDays = 3650, MyLocations = true });
+        Assert.NotEmpty(mine);
+        Assert.All(mine, v => Assert.Equal(north.Id, v.Call.ServiceLocationId));
+        Assert.Equal(all.Count(v => v.Call.ServiceLocationId == north.Id), mine.Count);
+        // nobody picked yet: nothing matches rather than everything
+        Assert.Empty(await store.GetBoardAsync(admin, new CallFilter { ClosedDays = 3650, MyLocations = true }));
+    }
+
+    [Fact]
     public async Task Only_admins_change_service_locations()
     {
         var (store, d, _) = Make();

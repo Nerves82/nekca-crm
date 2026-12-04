@@ -13,8 +13,13 @@
                 title="@(Session.Me.GroupIds.Count == 0 ? "Choose your departments first" : string.Join(", ", Session.Me.GroupIds.Select(Session.GroupName)))">My departments@(Session.Me.GroupIds.Count > 0 ? $" ({Session.Me.GroupIds.Count})" : "")</button>
         @if (Session.CanChooseMyDepartments)
         {
-            <button class="chip edit-mine" title="Choose your departments" aria-label="Choose your departments" @onclick="() => choosingMine = !choosingMine">✎</button>
+            <button class="chip edit-mine" title="Choose your departments" aria-label="Choose your departments" @onclick="() => { choosingMine = !choosingMine; choosingLocations = false; }">✎</button>
         }
+    </span>
+    <span class="chip-group">
+        <button class="chip @(Session.CallFilter.MyLocations ? "on" : "")" @onclick="ToggleMyLocations"
+                title="@(Session.Me.LocationIds.Count == 0 ? "Choose your location first" : string.Join(", ", Session.Me.LocationIds.Select(id => Session.LocationName(id))))">My location@(Session.Me.LocationIds.Count > 1 ? $" ({Session.Me.LocationIds.Count})" : "")</button>
+        <button class="chip edit-mine" title="Choose your location" aria-label="Choose your location" @onclick="() => { choosingLocations = !choosingLocations; choosingMine = false; }">✎</button>
     </span>
     <select class="chip-select" aria-label="Department" value="@Session.CallFilter.DepartmentId" @onchange="SetDepartment">
         <option value="">All departments</option>
@@ -40,6 +45,20 @@
             }
         </div>
         <button class="primary" @onclick="DoneChoosing">Done</button>
+    </div>
+}
+@if (choosingLocations)
+{
+    <div class="choose-mine" role="group" aria-label="Your location">
+        <span class="note">Which location do you work at? Pick more than one if you cover several. (Saved on this computer.)</span>
+        <div class="dept-pills">
+            @foreach (var l in Session.Locations.Where(l => !l.Retired))
+            {
+                var on = Session.Me.LocationIds.Contains(l.Id);
+                <button type="button" class="loc @Session.LocColor(l.Id) @(on ? "picked" : "")" aria-pressed="@on" @onclick="() => ToggleMyLocation(l.Id)">@(on ? "✓ " : "")@l.Name</button>
+            }
+        </div>
+        <button class="primary" @onclick="DoneChoosingLocations">Done</button>
     </div>
 }
 @if (loadProblem is not null)
@@ -87,6 +106,7 @@ else if (Session.CallSource is { } source)
                     <div class="reason">@c.Reason</div>
                     <div class="meta">
                         <span class="dept @Session.DeptColor(c.DepartmentId)">@Session.GroupName(c.DepartmentId)</span>
+                        @if (c.ServiceLocationId is { } loc && Session.LocationName(loc) is { Length: > 0 } where) { <span class="loc @Session.LocColor(loc)" title="Service location">@where</span> }
                         @if (c.RequestedStaffIds.Count > 0)
                         {
                             var forMe = c.RequestedStaffIds.Contains(Session.Me.Id);
@@ -260,7 +280,7 @@ else if (Session.CallSource is { } source)
     }
 
     private Task ShowClosedToo() => Change(Session.CallFilter with { OpenOnly = false });
-    private bool choosingMine;
+    private bool choosingMine, choosingLocations;
 
     /// <summary>"Today 2:00 PM", "Tomorrow 10:00 AM", "Mon 9:00 AM", "Dec 18, 1:00 PM".</summary>
     private string ApptWhen(Appointment a)
@@ -298,6 +318,31 @@ else if (Session.CallSource is { } source)
         choosingMine = false;
         return Change(Session.CallFilter with { MyDepartments = Session.Me.GroupIds.Count > 0 });
     }
+    private Task ToggleMyLocations()
+    {
+        // nobody has a location until they pick one: ask instead of showing an empty board
+        if (!Session.CallFilter.MyLocations && Session.Me.LocationIds.Count == 0)
+        {
+            choosingLocations = true;
+            choosingMine = false;
+            return Task.CompletedTask;
+        }
+        return Change(Session.CallFilter with { MyLocations = !Session.CallFilter.MyLocations });
+    }
+
+    private void ToggleMyLocation(Guid id)
+    {
+        var set = Session.Me.LocationIds.ToHashSet();
+        if (!set.Remove(id)) set.Add(id);
+        Session.SetMyLocations(set);
+    }
+
+    private Task DoneChoosingLocations()
+    {
+        choosingLocations = false;
+        return Change(Session.CallFilter with { MyLocations = Session.Me.LocationIds.Count > 0 });
+    }
+
     private Task SetDepartment(ChangeEventArgs e) => Change(Session.CallFilter with { DepartmentId = Guid.TryParse(e.Value as string, out var g) ? g : null });
     private Task SetLocation(ChangeEventArgs e) => Change(Session.CallFilter with { ServiceLocationId = Guid.TryParse(e.Value as string, out var g) ? g : null });
     private Task SetSearch(ChangeEventArgs e) => Change(Session.CallFilter with { Search = e.Value as string });
