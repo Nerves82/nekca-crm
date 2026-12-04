@@ -157,6 +157,13 @@ public class AdditionalFollowUpColumnTests
         Assert.Single(v.Call.Reminders);
         ex = await Assert.ThrowsAsync<CrmException>(() => single.Store.SetAppointmentAsync(single.Me, single.Call.Id, new Appointment(Soon.Due, 30)));
         Assert.Contains("single line of text, 255 characters", ex.Message);
+        // later follow-up notes go in the same column, so they say the same
+        var noted = await Record.ExceptionAsync(async () =>
+        {
+            await single.Store.AddCallNoteAsync(single.Me, single.Call.Id, "First try");
+            await single.Store.AddCallNoteAsync(single.Me, single.Call.Id, "Second try");
+        });
+        Assert.Contains("Multiple lines of text", Assert.IsType<CrmException>(noted).Message);
     }
 
     [Fact]

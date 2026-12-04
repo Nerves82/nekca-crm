@@ -390,7 +390,7 @@ public sealed partial class CallListMap
         }
         var lines = call.Notes.Skip(1).Select(n => FormatNote(n.At, NameOf(n.By), n.Text)).Append(FormatNote(now, me.Name, text));
         // the appointment and reminder lines live in the same field: keep them
-        Set(f, CallColumn.AdditionalFollowUp, AppointmentTag.Set(ReminderTag.Put(string.Join("\n", lines), call.Reminders), call.Appointment));
+        SetLines(f, "more than one follow-up note", AppointmentTag.Set(ReminderTag.Put(string.Join("\n", lines), call.Reminders), call.Appointment));
         SetPerson(f, CallColumn.FollowedUpBy, lookupForMe, me.Name);
         return f;
     }
