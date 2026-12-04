@@ -171,9 +171,14 @@
         if (e.Key == "Escape" && Session.CallPanelExpanded) Session.CallPanelExpanded = false;
     }
 
+    private bool shownLarge;
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!focusPanel && !(firstRender && Session.CallPanelExpanded)) return;
+        // Focus the panel whenever it becomes large (⤢ Expand, or a double-click on a card), so Esc works straight away.
+        var grew = Session.CallPanelExpanded && !shownLarge;
+        shownLarge = Session.CallPanelExpanded;
+        if (!focusPanel && !grew) return;
         focusPanel = false;
         try { await panelEl.FocusAsync(); } catch (InvalidOperationException) { }
     }

@@ -81,8 +81,8 @@ else if (Session.CallSource is { } source)
             {
                 var c = v.Call;
                 <article class="call-card @(c.HighImportance ? "important" : "") @(openId == c.Id ? "open" : "")" tabindex="0" data-id="@c.Id"
-                         title="Drag to another lane, or click for details"
-                         @onclick="() => Open(c.Id)" @onkeydown="e => OnCardKey(e, c.Id)">
+                         title="Drag to another lane, click for details, or double-click for the large view"
+                         @onclick="() => Open(c.Id)" @ondblclick="() => OpenLarge(c.Id)" @onkeydown="e => OnCardKey(e, c.Id)">
                     <div class="top"><span class="who">@v.Caller.DisplayName</span><span class="age" title="@c.ReceivedAt.ToLocalTime().ToString("g")">@CallRules.Age(c.ReceivedAt, Session.Now)</span></div>
                     <div class="reason">@c.Reason</div>
                     <div class="meta">
@@ -304,6 +304,8 @@ else if (Session.CallSource is { } source)
 
     private void OpenLogger() { loggerOpen = true; openId = null; }
     private void Open(Guid id) { openId = id; loggerOpen = false; }
+    /// <summary>Double-click: straight into the large floating view (it stays large for the next call, like ⤢ Expand).</summary>
+    private void OpenLarge(Guid id) { Open(id); Session.CallPanelExpanded = true; }
     private void OnCardKey(KeyboardEventArgs e, Guid id) { if (e.Key == "Enter") Open(id); }
 
     private async Task OnLogged(CallView v)
