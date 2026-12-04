@@ -37,6 +37,8 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Cor
 
     /// <summary>Call details open as the large floating view instead of the side panel (while the window is open).</summary>
     public bool CallPanelExpanded { get; set; }
+    /// <summary>"Log a call" opens as the large floating view (the default); "⤡ Side panel" keeps it at the side until the window closes.</summary>
+    public bool LoggerExpanded { get; set; } = true;
 
     /// <summary>The department and location last used on "Log a call", offered first next time.</summary>
     public Guid? LastDepartmentId { get; set; }

@@ -1,7 +1,14 @@
 @inject CrmSession Session
 
-<aside class="side-panel logger" aria-label="Log a call">
-    <header><h2>Log a call</h2><button class="link" @onclick="Cancel">Close</button></header>
+@if (Session.LoggerExpanded) { <div class="panel-backdrop" @onclick="ToggleExpanded" title="Back to the side panel"></div> }
+<aside class="side-panel logger @(Session.LoggerExpanded ? "floating" : "")" aria-label="Log a call" @onkeydown="OnKey">
+    <header>
+        <h2>Log a call</h2>
+        <span class="panel-tools">
+            <button type="button" class="link expand" @onclick="ToggleExpanded" title="@(Session.LoggerExpanded ? "Back to the side panel (Esc)" : "Open in a large view")">@(Session.LoggerExpanded ? "⤡ Side panel" : "⤢ Expand")</button>
+            <button type="button" class="link" @onclick="Cancel">Close</button>
+        </span>
+    </header>
     <form @onsubmit="Save">
         <label>Phone
             <input @ref="phoneBox" @bind="phone" @bind:event="oninput" @bind:after="OnPhone" placeholder="(802) 555-0100" autocomplete="off" inputmode="tel" />
@@ -124,6 +131,14 @@
     private bool focusPhone = true;
 
     protected override void OnInitialized() => Reset();
+
+    /// <summary>Large floating view or side panel; what's typed stays either way.</summary>
+    private void ToggleExpanded() => Session.LoggerExpanded = !Session.LoggerExpanded;
+
+    private void OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape" && Session.LoggerExpanded) Session.LoggerExpanded = false;
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
