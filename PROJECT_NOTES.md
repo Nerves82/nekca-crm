@@ -12,7 +12,7 @@ Full plan: "NEKCA CRM — Development Plan" (Claude doc, Dec 2026). Planned work
 | Purpose | In-house client tracking across NEKCA programs, starting with Crisis Fuel (Fuel Intake) |
 | Database | Azure SQL Database. Relational tables for core records (clients, households, members, cases, contacts); one JSON column per program's form answers |
 | Rejected | Access, SharePoint Lists, Dataverse / Power Apps, Cosmos DB |
-| Between app and DB (leaning) | ASP.NET web API on Azure App Service with Microsoft Entra sign-in. No database credentials on laptops |
+| Between app and DB | The app connects straight to Azure SQL with each person's own Microsoft Entra sign-in ("Active Directory Interactive", remembered per computer), as Fuel Intake does. No database passwords on laptops; access is by Entra group (db_datareader/db_datawriter). (Dec 4: replaces the earlier lean toward "PROD only through a web API".) |
 | Desktop app | WPF + BlazorWebView, .NET 10, self-contained win-x64 (same as Fuel Intake) |
 | Later | Blazor web app on the same API and screens |
 | Distribution | GitHub Releases from this public repo, installed and updated by NEKCA Apps (`id`: `nekca-crm`) |
@@ -22,7 +22,8 @@ Full plan: "NEKCA CRM — Development Plan" (Claude doc, Dec 2026). Planned work
 ## Hard rules
 
 - **Separate DEV and PROD databases.** DEV holds made-up test data only and is the only database Claude sessions,
-  CI and development machines ever touch. PROD is reached only by the deployed API.
+  CI and development machines ever touch. PROD is reached only by staff signed in with their own Entra account
+  (no passwords), and its schema changes are applied deliberately, never by Claude sessions or CI.
 - **No real client data** in code, tests, fixtures, logs, commits, issues, screenshots, personal machines or AI
   sessions. Test SSNs start with `000`; test phone numbers use `555`.
 - **No cloud OCR or AI on client data.**
@@ -116,6 +117,16 @@ list filters by group. Private groups maybe later.
 - On the contact list: group chips filter the list; tick contacts and "Add to group" (typing a new name makes the
   group). On a contact: chips for its groups with × to take it out, and "+ Add to a group".
 
+## Call extras in Azure SQL (Dec 4)
+
+The phone log List can't get new columns, so what the app adds to a call (later notes, the appointment, reminders) is
+kept in Azure SQL, keyed by the phone log (site + List name) and the row's SharePoint item ID; the List stays the record
+of the call. Own schema `calllog` in the same database as Fuel Intake (DEV for now), so calls, contacts and fuel
+applications can be linked later. Details: docs/call-list-trial.md. This replaced the short-lived "extras List" (PR #76).
+
+Next: contacts in SQL, then "Start fuel application" on a call or contact (creates the contact if needed, a draft Fuel
+Intake client linked to it, prefilled, and opens Fuel Intake to it; the contact's timeline shows the application).
+
 ## Local data
 
 - Settings and logs: `%LOCALAPPDATA%\NekcaCrm` (shared by all versions, outside the versioned folder NEKCA Apps
@@ -124,8 +135,11 @@ list filters by group. Private groups maybe later.
 
 ## Blockers and open questions
 
-- **No Azure subscription yet.** Steve is asking NEKCA IT (existing subscription, or the nonprofit Azure grant).
-  Nothing is created in Azure until IT approves.
+- ~~No Azure subscription yet~~ (out of date): Steve has a subscription. DEV: nekca-client-server / nekca_client
+  (made-up data only). PROD: nekca-prod-server / nekca_crm_prod (Entra-only), Entra group "Fuel Intake staff" has
+  db_datareader/db_datawriter. Nothing new is created in Azure without Steve's go-ahead.
+- Call log users need database access too (for the call extras tables): add them to a group with
+  db_datareader/db_datawriter on the database the call log uses.
 - How many staff, and which programs besides Crisis Fuel will use it first?
 - First step: move Fuel Intake onto the database, or design the agency-wide data model first? (Plan recommends
   designing the core model first, then moving Fuel Intake as the first program.)

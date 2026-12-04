@@ -29,6 +29,7 @@
   <ItemGroup>
     <ProjectReference Include="..\NekcaCrm.UI\NekcaCrm.UI.csproj" />
     <ProjectReference Include="..\NekcaCrm.Core\NekcaCrm.Core.csproj" />
+    <ProjectReference Include="..\NekcaCrm.SqlStore\NekcaCrm.SqlStore.csproj" />
   </ItemGroup>
 
 </Project>

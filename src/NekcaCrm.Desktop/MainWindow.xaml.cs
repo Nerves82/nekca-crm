@@ -2,11 +2,13 @@ using System.Reflection;
 using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using NekcaCrm.Core;
+using NekcaCrm.Core.CallExtras;
 using NekcaCrm.Core.Lists;
 using NekcaCrm.Core.Storage;
 using NekcaCrm.Core.TestData;
 using NekcaCrm.UI.Services;
 using NekcaCrm.Desktop.Hosting;
+using NekcaCrm.SqlStore;
 
 namespace NekcaCrm.Desktop;
 
@@ -25,13 +27,15 @@ public partial class MainWindow : Window
         // Until the web API exists, the app runs on made-up data held in memory (nothing is saved) ...
         var lists = new CallListHosting();
         services.AddSingleton<ICallListSettingsStore>(lists);
+        // the call extras database (Azure SQL): one remembered Microsoft sign-in, used by Settings' Test and the call log
+        SignIn.UseRemembered(System.IO.Path.Combine(StartupLog.AppDataFolder, "database-account.json"), m => StartupLog.Write(m));
+        services.AddSingleton<ICallExtrasDatabase>(new SqlCallExtrasDatabase());
         var listSettings = lists.Load();
         var useList = listSettings.UseList && !listSettings.Problems().Any();
         var data = FakeCrmData.Generate(DateTimeOffset.Now);
         var own = new InMemoryCrmStore(TimeProvider.System, useList ? data with { Calls = [] } : data);
         // ... except the call log, which can live on a Microsoft List during the trial (Settings > Call log source)
-        ICrmStore store = useList ? new ListCallStore(own, lists.Connect(listSettings), listSettings, TimeProvider.System, lists,
-            listSettings.UseExtras ? lists.Connect(listSettings.ForExtras()) : null) : own;
+        ICrmStore store = useList ? new ListCallStore(own, lists.Connect(listSettings), listSettings, TimeProvider.System, lists, CallExtras(listSettings)) : own;
         StartupLog.Write(useList ? "Call log: Microsoft List (trial)" : "Call log: the app's own data");
         services.AddSingleton(store);
         services.AddSingleton<CrmSession>();
@@ -58,6 +62,26 @@ public partial class MainWindow : Window
                 StartupLog.Write("Couldn't turn off autofill", ex);
             }
         };
+    }
+
+    /// <summary>
+    /// Later notes, appointments and reminders go to the Azure SQL database in Settings, when one is set. A bad server name
+    /// leaves them in the phone log, and the startup log says why.
+    /// </summary>
+    private static ICallExtrasStore? CallExtras(CallListSettings settings)
+    {
+        if (!settings.UseExtras) return null;
+        try
+        {
+            var store = new SqlCallExtrasStore(SqlDatabase.ConnectionString(settings.ExtrasServer, settings.ExtrasDatabase));
+            StartupLog.Write("Call extras: Azure SQL database");
+            return store;
+        }
+        catch (CrmException ex)
+        {
+            StartupLog.Write("Call extras database not used: " + ex.Message);
+            return null;
+        }
     }
 
     /// <summary>"0.1.12 (abc1234)" from the build; CI sets it.</summary>

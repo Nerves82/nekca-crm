@@ -14,22 +14,20 @@ public sealed record CallListSettings
     /// <summary>The List's name as shown in Lists.</summary>
     public string ListName { get; init; } = "Phone Log TEST";
     /// <summary>
-    /// The extras List kept beside the phone log (see <see cref="CallExtrasMap"/>), e.g. "Phone Log Extras". Empty: none,
-    /// and later notes and appointments go in the phone log's "Additional Follow Up".
+    /// The Azure SQL server for call extras (later notes, appointments, reminders), e.g. nekca-client-server or
+    /// nekca-client-server.database.windows.net. Empty: no database, and those go in the phone log's "Additional Follow Up".
+    /// (Settings files from the extras-List trial have ExtrasListName/ExtrasSiteUrl; they're ignored.)
     /// </summary>
-    public string ExtrasListName { get; init; } = "";
-    /// <summary>The site the extras List is on, when it isn't the phone log's site (empty: the same site).</summary>
-    public string ExtrasSiteUrl { get; init; } = "";
-    public bool UseExtras => UseList && !string.IsNullOrWhiteSpace(ExtrasListName);
+    public string ExtrasServer { get; init; } = "";
+    /// <summary>The database on <see cref="ExtrasServer"/>, e.g. nekca_client (the same one Fuel Intake uses).</summary>
+    public string ExtrasDatabase { get; init; } = "";
+    public bool UseExtras => UseList && !string.IsNullOrWhiteSpace(ExtrasServer) && !string.IsNullOrWhiteSpace(ExtrasDatabase);
 
-    /// <summary>These settings pointed at the extras List (same sign-in), to connect to it.</summary>
-    public CallListSettings ForExtras() => this with
-    {
-        SiteUrl = string.IsNullOrWhiteSpace(ExtrasSiteUrl) ? SiteUrl : ExtrasSiteUrl.Trim(),
-        ListName = ExtrasListName.Trim(),
-        ExtrasListName = "",
-        ExtrasSiteUrl = "",
-    };
+    /// <summary>
+    /// Which phone log this is, for keying call extras: "host/sites/name/list name", lower case. A test List and the real
+    /// one get different keys, so their extras never mix.
+    /// </summary>
+    public string PhoneLogKey => (Site() is { } s ? $"{s.Host}{s.Path}" : SiteUrl.Trim()).ToLowerInvariant() + "/" + ListName.Trim().ToLowerInvariant();
     /// <summary>
     /// True: sign in through NEKCA's own Entra app registration (<see cref="ClientId"/>, made by IT). False (the default):
     /// sign in through Microsoft's own "Microsoft Graph Command Line Tools" app, which needs no app registration but only
@@ -99,10 +97,8 @@ public sealed record CallListSettings
         if (SiteUrl.Contains("/:l:/") || SiteUrl.Contains("/:x:/")) yield return "That's a sharing link. Enter the site address instead: open the List and copy the part up to /Lists/, like https://yourorg.sharepoint.com/sites/FrontDesk.";
         else if (Site() is null) yield return "Enter the SharePoint site address, like https://yourorg.sharepoint.com/sites/FrontDesk.";
         if (string.IsNullOrWhiteSpace(ListName)) yield return "Enter the List's name.";
-        if (UseExtras && !string.IsNullOrWhiteSpace(ExtrasSiteUrl) && ForExtras().Site() is null)
-            yield return "The extras List's site address isn't a SharePoint site address (or leave it empty for the phone log's site).";
-        if (UseExtras && string.Equals(ExtrasListName.Trim(), ListName.Trim(), StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(ExtrasSiteUrl))
-            yield return "The extras List must be a different List from the phone log.";
+        if (string.IsNullOrWhiteSpace(ExtrasServer) != string.IsNullOrWhiteSpace(ExtrasDatabase))
+            yield return "For the call extras database, enter both the server and the database (or neither).";
         if (UseOwnApp && !Guid.TryParse(ClientId, out _)) yield return "Enter the app registration's Application (client) ID (a GUID).";
         if (TenantId != "organizations" && !Guid.TryParse(TenantId, out _)) yield return "The tenant ID must be a GUID (or leave it as \"organizations\").";
     }

@@ -77,3 +77,33 @@ jobs:
           $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "v${{ steps.ver.outputs.version }}" }
           gh release create $tag "NekcaCrm-win-x64.zip" "NekcaCrm-${{ steps.ver.outputs.version }}-win-x64.zip" `
             --target "${{ github.sha }}" --title "NEKCA CRM $tag" --generate-notes --latest
+
+  # The call extras database tests against a throwaway SQL Server in a container (made-up data only).
+  # Linux, because GitHub's Windows machines can't run the SQL Server container.
+  sql:
+    runs-on: ubuntu-latest
+    services:
+      sql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: "Ci_Only_Throwaway1!"   # container lives only for this job
+        ports: ["1433:1433"]
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+      NEKCACRM_TEST_SQL: "Server=localhost,1433;User Id=sa;Password=Ci_Only_Throwaway1!;TrustServerCertificate=True"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Wait for SQL Server
+        run: |
+          for i in $(seq 1 60); do
+            if (exec 3<>/dev/tcp/localhost/1433) 2>/dev/null; then sleep 5; exit 0; fi
+            sleep 2
+          done
+          echo "SQL Server didn't start"; exit 1
+      - name: Test
+        run: dotnet test tests/NekcaCrm.SqlStore.Tests --logger "console;verbosity=normal" --logger GitHubActions
