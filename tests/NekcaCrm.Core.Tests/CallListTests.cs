@@ -164,7 +164,8 @@ public class CallListTests
         Assert.Equal("Attention Needed", after.Call.StatusLabel);
         Assert.Equal(CallStatus.AttentionNeeded, after.Call.Status);
         var row = s.List.Item(waiting.Call.ListId!.Value);
-        Assert.Equal("Left a voicemail", row["Follow_x0020_Up_x0020_Note"]);
+        Assert.Equal("[Robin Frontdesk - 12/02/26 3:00 PM {Left a voicemail}]", row["Follow_x0020_Up_x0020_Note"]);
+        Assert.Equal("Left a voicemail", Assert.Single(after.Call.Notes).Text);
         Assert.Equal("Attention Needed", row["Call_x0020_Status"]);
         Assert.Equal("13", row["Followed_x0020_Up_x0020_ByLookupId"]);
 
@@ -174,7 +175,10 @@ public class CallListTests
         Assert.Equal(2, again.Call.Notes.Count);
         Assert.Equal("Spoke with caller, appointment set", again.Call.Notes[1].Text);
         Assert.Equal(s.Me.Id, again.Call.Notes[1].By);
-        Assert.Contains("Robin Frontdesk: Spoke with caller", (string)s.List.Item(waiting.Call.ListId!.Value)["Additional_x0020_Follow_x0020_Up"]!);
+        // newest first, in Follow Up Note; Additional Follow Up is left alone
+        Assert.Equal("[Robin Frontdesk - 12/02/26 3:30 PM {Spoke with caller, appointment set}]\n[Robin Frontdesk - 12/02/26 3:00 PM {Left a voicemail}]",
+            s.List.Item(waiting.Call.ListId!.Value)["Follow_x0020_Up_x0020_Note"]);
+        Assert.Null(s.List.Item(waiting.Call.ListId!.Value)["Additional_x0020_Follow_x0020_Up"]);
 
         var closed = await s.Store.MoveCallAsync(s.Me, waiting.Call.Id, CallStatus.ClosedFollowUp);
         Assert.True(closed.Call.IsClosed);
@@ -221,7 +225,8 @@ public class CallListTests
 
         var back = await statuses.SetStatusAsync(s.Me, waiting.Call.Id, "Attention Needed", "Caller rang again");
         Assert.Equal("Attention Needed", back.Call.StatusLabel);
-        Assert.Equal("Caller rang again", s.List.Item(waiting.Call.ListId!.Value)["Follow_x0020_Up_x0020_Note"]);
+        Assert.StartsWith("[Robin Frontdesk - ", (string)s.List.Item(waiting.Call.ListId!.Value)["Follow_x0020_Up_x0020_Note"]!);
+        Assert.Equal("Caller rang again", back.Call.Notes[^1].Text);
 
         await Assert.ThrowsAsync<CrmException>(() => statuses.SetStatusAsync(s.Me, waiting.Call.Id, "In Progress"));
         // the app's own In progress lane doesn't exist on this List

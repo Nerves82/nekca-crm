@@ -119,8 +119,9 @@ list filters by group. Private groups maybe later.
 
 ## Call extras in Azure SQL (Dec 4)
 
-The phone log List can't get new columns, so what the app adds to a call (later notes, the appointment, reminders) is
-kept in Azure SQL, keyed by the phone log (site + List name) and the row's SharePoint item ID; the List stays the record
+The phone log List can't get new columns, so the appointment and reminders on a call are kept in Azure SQL (follow-up
+notes stay in the List's Follow Up Note, tagged `[Name - 12/04/26 3:15 PM {note}]`, newest first: Steve doesn't want
+notes hidden in Azure), keyed by the phone log (site + List name) and the row's SharePoint item ID; the List stays the record
 of the call. Own schema `calllog` in the same database as Fuel Intake (DEV for now), so calls, contacts and fuel
 applications can be linked later. Details: docs/call-list-trial.md. This replaced the short-lived "extras List" (PR #76).
 

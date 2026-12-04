@@ -50,40 +50,27 @@ public class CallExtrasTests
     private static async Task<CallExtra> Saved(Setup s) => (await s.Extras.GetChangesAsync(Settings.PhoneLogKey, 0)).Changed.Single(x => x.ItemId == ItemId(s.Call));
 
     [Fact]
-    public async Task Later_notes_go_to_the_database_without_the_255_limit()
+    public async Task Notes_stay_in_the_phone_log_not_the_database()
     {
         var s = await Make();
-        var before = Text(s.List.Item(ItemId(s.Call)), Additional);
         await s.Store.AddCallNoteAsync(s.Me, s.Call.Id, "First try");
-        Assert.Empty((await s.Extras.GetChangesAsync(Settings.PhoneLogKey, 0)).Changed); // the first note is the phone log's Follow Up Note
-        var longNote = "Spoke with caller about the application. " + new string('x', 300);
         s.Clock.Now += TimeSpan.FromMinutes(1);
-        await s.Store.AddCallNoteAsync(s.Me, s.Call.Id, longNote);
-        s.Clock.Now += TimeSpan.FromMinutes(1);
-        var v = await s.Store.AddCallNoteAsync(s.Me, s.Call.Id, "Third");
-
-        var x = await Saved(s);
-        Assert.Equal(s.Call.Number, x.CallNumber);
-        Assert.Equal([longNote, "Third"], x.Notes.Select(n => n.Text));
-        Assert.Equal(s.Me.Email, x.Notes[0].ByEmail);
-        Assert.Equal(before, Text(s.List.Item(ItemId(s.Call)), Additional)); // the phone log's line is left alone
-        Assert.Equal(["First try", longNote, "Third"], v.Call.Notes.Select(n => n.Text));
-        Assert.All(v.Call.Notes, n => Assert.Equal(s.Me.Id, n.By));
-        // the phone log still says who followed up last
-        Assert.NotNull(s.List.Item(ItemId(s.Call))["Followed_x0020_Up_x0020_ByLookupId"]);
-        await s.Store.RefreshAsync();
-        Assert.Equal(3, (await s.Store.GetBoardAsync(s.Me, All)).Single(b => b.Call.Id == s.Call.Id).Call.Notes.Count);
+        var v = await s.Store.SetStatusAsync(s.Me, s.Call.Id, "Closed on Follow Up", "All sorted");
+        Assert.Empty((await s.Extras.GetChangesAsync(Settings.PhoneLogKey, 0)).Changed);
+        var note = Text(s.List.Item(ItemId(s.Call)), "Follow_x0020_Up_x0020_Note");
+        Assert.StartsWith($"[{s.Me.Name} - ", note);
+        Assert.Contains("{All sorted}]", note.Split('\n')[0]);
+        Assert.Equal("Closed on Follow Up", s.List.Item(ItemId(s.Call))["Call_x0020_Status"]);
+        Assert.Equal(["First try", "All sorted"], v.Call.Notes.Select(n => n.Text));
     }
 
     [Fact]
-    public async Task A_note_with_a_status_change_goes_to_the_database_and_the_status_to_the_phone_log()
+    public async Task Notes_already_in_the_database_are_still_shown()
     {
         var s = await Make();
-        await s.Store.AddCallNoteAsync(s.Me, s.Call.Id, "First try");
-        var v = await s.Store.SetStatusAsync(s.Me, s.Call.Id, "Closed on Follow Up", "All sorted");
-        Assert.Equal("Closed on Follow Up", s.List.Item(ItemId(s.Call))["Call_x0020_Status"]);
-        Assert.Equal("All sorted", Assert.Single((await Saved(s)).Notes).Text);
-        Assert.Equal("All sorted", v.Call.Notes[^1].Text);
+        await s.Extras.AddNoteAsync(Settings.PhoneLogKey, ItemId(s.Call), s.Call.Number, new CallExtraNote(Guid.NewGuid(), Now, s.Me.Name, s.Me.Email, "Saved before"));
+        await s.Store.RefreshAsync();
+        Assert.Equal("Saved before", Assert.Single((await s.Store.GetBoardAsync(s.Me, All)).Single(x => x.Call.Id == s.Call.Id).Call.Notes).Text);
     }
 
     [Fact]
@@ -148,12 +135,14 @@ public class CallExtrasTests
         Assert.Contains("can't be reached", s.Store.ExtrasProblem);
         Assert.Null(s.Store.Problem);
         Assert.NotEmpty(await s.Store.GetBoardAsync(s.Me, All));
-        await s.Store.AddCallNoteAsync(s.Me, s.Call.Id, "First note still goes to the phone log");
-        var ex = await Assert.ThrowsAsync<CrmException>(() => s.Store.AddCallNoteAsync(s.Me, s.Call.Id, "Second"));
+        // notes don't need the database
+        await s.Store.AddCallNoteAsync(s.Me, s.Call.Id, "First");
+        await s.Store.AddCallNoteAsync(s.Me, s.Call.Id, "Second");
+        var ex = await Assert.ThrowsAsync<CrmException>(() => s.Store.SetReminderAsync(s.Me, s.Call.Id, new Reminder(new DateTime(2026, 12, 5, 9, 0, 0), "", "")));
         Assert.Contains("can't be reached", ex.Message);
         // back again
         down.FailWith = null;
-        await s.Store.AddCallNoteAsync(s.Me, s.Call.Id, "Second");
+        await s.Store.SetReminderAsync(s.Me, s.Call.Id, new Reminder(new DateTime(2026, 12, 5, 9, 0, 0), "", ""));
         Assert.Null(s.Store.ExtrasProblem);
     }
 
