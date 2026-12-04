@@ -118,3 +118,60 @@ public class ReminderTests
         Assert.Empty((await store.SetReminderAsync(admin, call.Id, null)).Call.Reminders);
     }
 }
+
+public class AdditionalFollowUpColumnTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 4, 15, 0, 0, TimeSpan.Zero);
+    private const string Col = "Additional_x0020_Follow_x0020_Up";
+
+    private static async Task<(ListCallStore Store, StaffMember Me, Call Call)> Make(Func<ListColumn, ListColumn> change)
+    {
+        var data = FakeCrmData.Generate(Now);
+        var clock = new FixedClock(Now);
+        var list = new FakeListClient(clock, data) { CanFilterRecent = false };
+        var i = list.Columns.FindIndex(c => c.Name == Col);
+        list.Columns[i] = change(list.Columns[i]);
+        var store = new ListCallStore(new InMemoryCrmStore(clock, data with { Calls = [] }), list, new CallListSettings { UseList = true, ListName = "Phone Log TEST" }, clock);
+        var me = (await store.GetSignedInAsync())!;
+        var call = (await store.GetBoardAsync(me, new CallFilter { ClosedDays = 30 })).First(v => !v.Call.IsClosed).Call;
+        return (store, me, call);
+    }
+
+    private static readonly Reminder Soon = new(new DateTime(2026, 12, 5, 9, 0, 0), "x", "Check in");
+
+    [Fact]
+    public async Task A_column_that_cant_hold_the_lines_says_so_in_plain_words()
+    {
+        var append = await Make(c => c with { AppendOnly = true });
+        var ex = await Assert.ThrowsAsync<CrmException>(() => append.Store.SetReminderAsync(append.Me, append.Call.Id, Soon));
+        Assert.Contains("Append changes to existing text", ex.Message);
+        Assert.Contains("Multiple lines of text", ex.Message);
+
+        var choice = await Make(c => c with { Type = ListColumnType.Choice, Choices = ["Yes"] });
+        ex = await Assert.ThrowsAsync<CrmException>(() => choice.Store.SetAppointmentAsync(choice.Me, choice.Call.Id, new Appointment(Soon.Due, 30)));
+        Assert.Contains("is choice", ex.Message);
+
+        // a single line of text can take one short line, not a second line under existing text
+        var single = await Make(c => c with { Type = ListColumnType.Text, MaxLength = 255 });
+        var v = await single.Store.SetReminderAsync(single.Me, single.Call.Id, Soon);
+        Assert.Single(v.Call.Reminders);
+        ex = await Assert.ThrowsAsync<CrmException>(() => single.Store.SetAppointmentAsync(single.Me, single.Call.Id, new Appointment(Soon.Due, 30)));
+        Assert.Contains("single line of text, 255 characters", ex.Message);
+    }
+
+    [Fact]
+    public void Graph_column_limits_are_read()
+    {
+        using var cols = System.Text.Json.JsonDocument.Parse("""
+            {"value":[
+              {"name":"A","displayName":"Additional Follow Up","text":{"allowMultipleLines":true,"appendChangesToExistingText":true}},
+              {"name":"B","displayName":"Town","text":{"allowMultipleLines":false,"maxLength":100}}
+            ]}
+            """);
+        var c = GraphListClient.ParseColumns(cols.RootElement);
+        Assert.True(c[0].AppendOnly);
+        Assert.Equal("multiple lines of text, append changes on", c[0].Kind);
+        Assert.Equal(100, c[1].MaxLength);
+        Assert.Equal("single line of text, 100 characters", c[1].Kind);
+    }
+}

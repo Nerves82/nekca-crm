@@ -251,7 +251,13 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
 
     private async Task<CallView> SaveAsync(StaffMember me, int itemId, IReadOnlyDictionary<string, object?> fields)
     {
-        var updated = await list.UpdateItemAsync(itemId, fields);
+        ListItem updated;
+        try { updated = await list.UpdateItemAsync(itemId, fields); }
+        catch (ListException ex) when (fields.Count > 0 && map is { } m)
+        {
+            // name the columns that were being changed, with their kind, so the message says where to look
+            throw new ListException($"{ex.Message} Columns being changed: {string.Join("; ", fields.Keys.Select(m.Describe))}.");
+        }
         items[updated.Id] = updated;
         return View(map!, updated, await SavedContactsAsync(me));
     }

@@ -100,6 +100,10 @@ public sealed partial class CallListMap
     /// <summary>The column a written field belongs to, as people see it ("PersonLookupId" → "Call Answered By").</summary>
     public string DisplayNameOf(string field) =>
         columns.Values.FirstOrDefault(c => c.Name == field || c.Name + "LookupId" == field)?.DisplayName ?? field;
+
+    /// <summary>"Additional Follow Up (multiple lines of text)": the column a written field belongs to, and its kind.</summary>
+    public string Describe(string field) =>
+        columns.Values.FirstOrDefault(c => c.Name == field || c.Name + "LookupId" == field) is { } col ? $"{col.DisplayName} ({col.Kind})" : field;
     private IReadOnlyList<string> Choices(CallColumn c) => columns.TryGetValue(c, out var col) ? col.Choices : [];
 
     /// <summary>The signed-in person as a staff member (matched by email).</summary>
@@ -397,18 +401,34 @@ public sealed partial class CallListMap
         if (!Has(CallColumn.AdditionalFollowUp))
             throw new ListException("The List has no \"Additional Follow Up\" column to keep appointments in.");
         var f = new Dictionary<string, object?>();
-        Set(f, CallColumn.AdditionalFollowUp, AppointmentTag.Set(Text(item, CallColumn.AdditionalFollowUp), appointment));
+        SetLines(f, "appointments", AppointmentTag.Set(Text(item, CallColumn.AdditionalFollowUp), appointment));
         return f;
     }
 
     /// <summary>Sets or clears <paramref name="who"/>'s reminder line in "Additional Follow Up", leaving the rest as it is.</summary>
     public Dictionary<string, object?> ReminderFields(ListItem item, string who, Reminder? reminder)
     {
-        if (!Has(CallColumn.AdditionalFollowUp))
-            throw new ListException("The List has no \"Additional Follow Up\" column to keep reminders in.");
         var f = new Dictionary<string, object?>();
-        Set(f, CallColumn.AdditionalFollowUp, ReminderTag.Set(Text(item, CallColumn.AdditionalFollowUp), who, reminder));
+        SetLines(f, "reminders", ReminderTag.Set(Text(item, CallColumn.AdditionalFollowUp), who, reminder));
         return f;
+    }
+
+    /// <summary>
+    /// Writes several lines (notes, appointment, reminders) to "Additional Follow Up", or says plainly why the List's
+    /// column can't take them, instead of SharePoint's bare "Invalid request".
+    /// </summary>
+    private void SetLines(Dictionary<string, object?> f, string what, string text)
+    {
+        if (!columns.TryGetValue(CallColumn.AdditionalFollowUp, out var col))
+            throw new ListException($"The List has no \"Additional Follow Up\" column to keep {what} in.");
+        var fix = $"In Lists, open the column's settings and make it \"Multiple lines of text\" (plain text) with \"Append changes to existing text\" off.";
+        if (col.ReadOnly || col.Type is not (ListColumnType.Text or ListColumnType.Note))
+            throw new ListException($"The List's \"{col.DisplayName}\" column is {col.Kind}, so it can't hold {what}. {fix}");
+        if (col.Type == ListColumnType.Text && (text.Contains('\n') || text.Length > (col.MaxLength ?? 255)))
+            throw new ListException($"The List's \"{col.DisplayName}\" column is a {col.Kind}, so it can't hold {what} beside what's already there. {fix}");
+        if (col.AppendOnly)
+            throw new ListException($"The List's \"{col.DisplayName}\" column has \"Append changes to existing text\" on, so the app can't keep {what} in it. {fix}");
+        f[col.Name] = text;
     }
 
     public Dictionary<string, object?> DetailFields(IReadOnlyList<Guid> requestedStaffIds, bool highImportance, bool fromVoicemail, Guid? serviceLocationId)

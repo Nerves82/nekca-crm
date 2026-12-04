@@ -107,7 +107,7 @@ else if (Session.CallSource is { } source)
                 var remindDue = myReminder is not null && myReminder.Due <= Session.Now.DateTime;
                 <article @key="c.Id" class="call-card @(c.HighImportance ? "important" : "") @(remindDue ? "remind-due" : "") @(openId == c.Id ? "open" : "")" tabindex="0" data-id="@c.Id"
                          title="Drag to another lane, click for details, or double-click for the large view"
-                         @onclick="() => Open(c.Id)" @ondblclick="() => OpenLarge(c.Id)" @onkeydown="e => OnCardKey(e, c.Id)">
+                         @onclick="() => Open(c.Id)" @onkeydown="e => OnCardKey(e, c.Id)">
                     <div class="top"><span class="who">@v.Caller.DisplayName</span><span class="age" title="@c.ReceivedAt.ToLocalTime().ToString("g")">@CallRules.Age(c.ReceivedAt, Session.Now)</span></div>
                     <div class="reason">@c.Reason</div>
                     <div class="meta">
@@ -293,7 +293,12 @@ else if (Session.CallSource is { } source)
         StateHasChanged();
     }), null, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(20));
 
-    private async Task Change(CallFilter f) { Session.CallFilter = f; await Reload(); }
+    private async Task Change(CallFilter f)
+    {
+        Session.CallFilter = f;
+        Session.SaveFilter(); // back as it was next time the app starts
+        await Reload();
+    }
     private Task ToggleForMe() => Change(Session.CallFilter with { ForMe = !Session.CallFilter.ForMe, OpenOnly = false });
     private void LoadOlder()
     {
@@ -375,6 +380,17 @@ else if (Session.CallSource is { } source)
     private void Open(Guid id) { openId = id; loggerOpen = false; }
     /// <summary>Double-click: straight into the large floating view (it stays large for the next call, like ⤢ Expand).</summary>
     private void OpenLarge(Guid id) { Open(id); Session.CallPanelExpanded = true; }
+
+    /// <summary>
+    /// A double-click on a card (board.js spots it): the first click opens the side panel, which narrows the lanes and
+    /// moves the card, so the browser's own double-click lands somewhere else. board.js remembers which card it was.
+    /// </summary>
+    [JSInvokable]
+    public Task OpenCardLarge(string callId)
+    {
+        if (!Guid.TryParse(callId, out var id)) return Task.CompletedTask;
+        return InvokeAsync(() => { OpenLarge(id); StateHasChanged(); });
+    }
     private void OnCardKey(KeyboardEventArgs e, Guid id) { if (e.Key == "Enter") Open(id); }
 
     private async Task OnLogged(CallView v)

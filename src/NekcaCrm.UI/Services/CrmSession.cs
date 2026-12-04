@@ -71,7 +71,7 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Cor
             // the Microsoft List trial: you are who you signed in as
             Me = person with { GroupIds = SavedMyDepartments(), LocationIds = SavedMyLocations() };
             SignedIn = true;
-            CallFilter = new() { MyDepartments = false };
+            CallFilter = SavedFilter() ?? new() { MyDepartments = false };
         }
         Ready = true;
     }
@@ -164,6 +164,25 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Cor
     public IReadOnlyList<Guid> RecentStaff => Recent.Ids(LoadPrefs()?.RecentStaff ?? [], Staff.Select(s => s.Id));
 
     /// <summary>Remembers what was picked on "Log a call", for the top of the pickers next time.</summary>
+    /// <summary>The board's filters as left last time on this computer, if any.</summary>
+    private CallFilter? SavedFilter() =>
+        LoadPrefs()?.BoardFilter?.ToFilter(d => Groups.Any(g => g.Id == d && !g.Retired), l => Locations.Any(x => x.Id == l && !x.Retired));
+
+    /// <summary>Remembers the board's filters on this computer, so they're back next time the app starts.</summary>
+    public void SaveFilter()
+    {
+        if (prefs is null) return;
+        try
+        {
+            var saved = NekcaCrm.Core.Lists.SavedBoardFilter.From(CallFilter);
+            var p = prefs.Load();
+            if (p.BoardFilter == saved) return;
+            prefs.Save(p with { BoardFilter = saved });
+            cachedPrefs = null;
+        }
+        catch (IOException) { /* a preference; never worth failing over */ }
+    }
+
     /// <summary>The departments this computer's person said they work in (only those that still exist).</summary>
     private HashSet<Guid> SavedMyDepartments() =>
         (LoadPrefs()?.MyDepartments ?? []).Select(x => Guid.TryParse(x, out var g) ? g : Guid.Empty)

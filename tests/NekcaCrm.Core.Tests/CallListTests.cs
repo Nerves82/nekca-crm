@@ -40,6 +40,12 @@ public class CallListTests
         var again = JsonSerializer.Deserialize<CallListSettings>(JsonSerializer.Serialize(s with { MyDepartments = [mine] }))!;
         Assert.Equal([mine], again.MyDepartments);
         Assert.Empty(s.MyLocations);
+        Assert.Null(s.BoardFilter);
+        var dept = Guid.NewGuid();
+        var f = new CallFilter { ForMe = true, MyLocations = true, DepartmentId = dept, ServiceLocationId = Guid.NewGuid(), Search = "not kept" };
+        var saved = JsonSerializer.Deserialize<CallListSettings>(JsonSerializer.Serialize(s with { BoardFilter = SavedBoardFilter.From(f) }))!.BoardFilter!;
+        var back = saved.ToFilter(d => d == dept, _ => false); // the location was removed since
+        Assert.Equal(new CallFilter { ForMe = true, MyLocations = true, DepartmentId = dept }, back);
         var here = JsonSerializer.Deserialize<CallListSettings>(JsonSerializer.Serialize(s with { MyLocations = [mine] }))!;
         Assert.Equal([mine], here.MyLocations);
     }
