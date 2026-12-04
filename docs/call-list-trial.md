@@ -133,3 +133,30 @@ separated by ` ¦ `, for example:
 
 If a note or appointment would take it past the column's limit (255 characters), the app says the column is full and
 saves nothing; shorten what's there in Lists. Line breaks typed in Lists are read as separators too.
+
+## Extras List (Dec 4)
+
+The phone log's columns can't be changed any more, so the app can keep what the phone log has no room for in a second
+List that Steve owns: **Settings > Call log source > Extras List**. One row per call, linked by the phone log row's own
+ID (SharePoint's permanent item ID), made only when a call first gets a later note, an appointment or a reminder.
+
+| Column | Type |
+|---|---|
+| Title | (built in) the app writes "Call #1060" |
+| CallItemId | Number, 0 decimals ("Enforce unique values" on if offered) |
+| FollowUpNotes | Multiple lines of text, plain, append changes off |
+| Appointment | Single line of text |
+| Reminders | Multiple lines of text, plain, append changes off |
+
+Columns are found by internal or shown name, so they can be renamed after they're created.
+
+With it on:
+- the first note still goes to the phone log's **Follow Up Note**; later notes go to **FollowUpNotes** (no 255 limit),
+  and the phone log's **Followed Up By** is still set;
+- the appointment goes to **Appointment** (an older `[APPT …]` line in the phone log is taken out when it changes);
+- reminders go to **Reminders**, shared: they follow you to any computer and others see them on the call. Reminders kept
+  on a computer from before are replaced the first time that person sets or finishes one.
+
+If the extras List can't be read or is missing a column, the board still works, the sync status says so, and saving a
+later note, appointment or reminder explains what's wrong. Everyone using the app needs edit access to the extras List.
+If two rows end up for one call, the first is used. DevHost: `NEKCA_CRM_FAKE_EXTRAS=1`.

@@ -311,7 +311,10 @@ public sealed partial class CallListMap
     public static string FormatNote(DateTimeOffset at, string who, string text) =>
         $"{at.ToLocalTime().ToString("MMM d h:mm tt", CultureInfo.InvariantCulture)} · {who}: {text.ReplaceLineEndings(" ").Trim()}";
 
-    private IEnumerable<CallNote> ParseAdditional(int itemId, string text, DateTimeOffset received)
+    /// <summary>Notes kept in the extras List (one per line, same format as "Additional Follow Up").</summary>
+    public IEnumerable<CallNote> ExtraNotes(int itemId, string text, DateTimeOffset received) => ParseAdditional(itemId, text, received, "x");
+
+    private IEnumerable<CallNote> ParseAdditional(int itemId, string text, DateTimeOffset received, string idPrefix = "")
     {
         if (text.Length == 0) yield break;
         var i = 1;
@@ -332,7 +335,7 @@ public sealed partial class CallListMap
             else if (pending.Count > 0) pending[^1].Text.Append(' ').Append(line);
             else pending.Add((received, Guid.Empty, new StringBuilder(line)));
         }
-        foreach (var p in pending) yield return new CallNote(StableId("note", $"{itemId}/{i++}"), p.By, p.At, p.Text.ToString());
+        foreach (var p in pending) yield return new CallNote(StableId("note", $"{itemId}/{idPrefix}{i++}"), p.By, p.At, p.Text.ToString());
     }
 
     /// <summary>The note line has no year: use the one that puts it closest after the call came in.</summary>
@@ -402,6 +405,14 @@ public sealed partial class CallListMap
         if (!AdditionalIsOneLine) notes = ReminderTag.Put(notes, call.Reminders);
         SetLines(f, "more than one follow-up note", AppointmentTag.Set(notes, call.Appointment, Separator));
         SetPerson(f, CallColumn.FollowedUpBy, lookupForMe, me.Name);
+        return f;
+    }
+
+    /// <summary>Marks who followed up last (when the note itself goes to the extras List).</summary>
+    public Dictionary<string, object?> FollowedUpByFields(int? lookupForMe, string name)
+    {
+        var f = new Dictionary<string, object?>();
+        SetPerson(f, CallColumn.FollowedUpBy, lookupForMe, name);
         return f;
     }
 

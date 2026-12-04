@@ -2,7 +2,7 @@
 @implements IDisposable
 @inject CrmSession Session
 
-<span class="sync-status @(State)" title="@(Session.CallProblem ?? Session.CallSource ?? "")">
+<span class="sync-status @(State)" title="@(Session.CallProblem ?? Extras ?? Session.CallSource ?? "")">
     @if (Session.Store is ISignedInStore list)
     {
         <span class="dot" aria-hidden="true"></span>
@@ -31,7 +31,9 @@
 
     public void Dispose() => ticker?.Dispose();
 
-    private string State => Session.Store is not ISignedInStore s ? "" : refreshing || s.Syncing || s.LoadingHistory ? "busy" : s.Problem is not null ? "bad" : "good";
+    private string State => Session.Store is not ISignedInStore s ? "" : refreshing || s.Syncing || s.LoadingHistory ? "busy" : s.Problem is not null ? "bad" : Extras is not null ? "warn" : "good";
+
+    private string? Extras => (Session.Store as NekcaCrm.Core.Lists.ListCallStore)?.ExtrasProblem;
 
     private string Text(ISignedInStore s)
     {
@@ -39,6 +41,7 @@
         if (s.LoadingHistory) return "Last month loaded · getting older calls…";
         var when = s.LastSynced is { } t ? Ago(t) : null;
         if (s.Problem is not null) return when is null ? "Can't reach the List" : $"Can't reach the List · last synced {when}";
+        if (Extras is not null) return "Extras List has a problem (hover for details)";
         return when is null ? "Not synced yet" : $"Synced {when}";
     }
 

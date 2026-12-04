@@ -191,6 +191,9 @@ table.list tr.picked td { background: var(--soft); }
 .sync-status.busy .dot { background: var(--warn); }
 .sync-status.bad .dot { background: var(--bad); }
 .sync-status.bad .text { color: var(--bad); }
+.sync-status.warn .dot { background: var(--warn); }
+.extras-columns { border-collapse: collapse; margin: .5rem 0; }
+.extras-columns th, .extras-columns td { text-align: left; padding: .25rem .75rem .25rem 0; border-bottom: 1px solid var(--line); }
 .sync-status .refresh { border: 1px solid var(--line); background: var(--bg, #fff); border-radius: 6px; padding: 4px 10px; font-size: 13px; cursor: pointer; color: var(--fg); }
 .sync-status .refresh:hover:not(:disabled) { background: var(--soft); }
 .sync-status .spin { display: inline-block; animation: spin 1s linear infinite; }
