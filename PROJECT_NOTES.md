@@ -146,8 +146,12 @@ Goal (Steve, Dec 4): one click from a call to a Fuel Intake application. Step 1 
   straight away. "Not this person" unlinks. Callers are no longer matched to contacts by phone number alone.
 - Timeline, follow-ups and contact groups are still kept in the app's memory for now.
 - If the database doesn't have Fuel Intake's update 4 yet, Settings > Test says so, and saving a contact explains it.
-- Next: step 2, Fuel Intake opens or starts a Crisis Fuel application for a client id, prefilled from `crm.Client`;
-  step 3, "Start fuel application" on a contact or call, and the application's status on the timeline.
+- Step 2 (fuel-intake-app PR 85): Fuel Intake opens `nekca-fuel-intake://client/{crm.Client id}`: the client's Crisis
+  Fuel application, or a new one filled in from the client record.
+- Step 3 (Dec 5): **Start fuel application** on a client's contact page and on a call linked to a client opens that link
+  (Windows hands it to Fuel Intake). The contact page lists the client's applications from `crm.ProgramCase` with their
+  status (`$.application.status` in the answers), case number and dates; read only, Fuel Intake owns them. Shown only
+  when contacts are in the shared client table.
 
 ## Local data
 

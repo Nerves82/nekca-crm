@@ -325,3 +325,10 @@ button.link.quiet { color: var(--muted); font-size: 12px; margin-left: 8px; }
 .maybe-same li > span { min-width: 0; }
 .maybe-same .sub-inline { display: block; }
 .maybe-same li button { flex: 0 0 auto; align-self: center; }
+
+/* "Start fuel application": a link (Windows hands it to Fuel Intake) that looks like a button */
+a.button { display: inline-block; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); text-decoration: none; font: inherit; }
+a.button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+@media (prefers-color-scheme: dark) { a.button.primary { color: #10160f; } }
+a.link.fuel { margin-left: 8px; font-size: 13px; }
+ul.applications li { display: block; }

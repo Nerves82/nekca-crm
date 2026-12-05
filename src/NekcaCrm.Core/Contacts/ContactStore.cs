@@ -25,6 +25,29 @@ public interface IContactStore
     Task<IReadOnlyList<Contact>> FindPossibleMatchesAsync(Contact draft, CancellationToken ct = default);
     /// <summary>Adds or updates (by id) and returns the stored copy. SSN and date of birth are never saved here.</summary>
     Task<Contact> SaveAsync(Contact contact, string byName, CancellationToken ct = default);
+    /// <summary>The client's program applications (Fuel Intake's cases), most recently changed first. Read only.</summary>
+    Task<IReadOnlyList<ProgramApplication>> GetApplicationsAsync(Guid contactId, CancellationToken ct = default);
+}
+
+/// <summary>
+/// A program's application for a client, as the program's own app keeps it (Fuel Intake: crm.ProgramCase). The CRM
+/// only shows it; the program's app owns it.
+/// </summary>
+/// <param name="Program">"CrisisFuel" for Fuel Intake.</param>
+/// <param name="Status">The application's status as the program's app shows it ("Approved", "Denied", ...); null when none set.</param>
+/// <param name="Started">False while it's been opened but nothing saved yet.</param>
+public sealed record ProgramApplication(Guid Id, string Program, string? Status, string? CaseNumber, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, bool Started)
+{
+    public string ProgramName => Program == FuelIntakeLink.Program ? "Crisis Fuel" : Program;
+}
+
+/// <summary>How the CRM opens a client's application in Fuel Intake (Fuel Intake registers this link on each computer).</summary>
+public static class FuelIntakeLink
+{
+    public const string Scheme = "nekca-fuel-intake";
+    public const string Program = "CrisisFuel";
+    /// <summary>Opens the client's Crisis Fuel application in Fuel Intake, or starts one filled in from the contact.</summary>
+    public static string For(Guid contactId) => $"{Scheme}://client/{contactId:D}";
 }
 
 /// <summary>How the duplicate check decides that two contacts may be the same person.</summary>
@@ -123,6 +146,15 @@ public sealed class InMemoryContactStore(TimeProvider? clock = null) : IContactS
             SavedBy[c.Id] = byName;
             return c;
         }
+    }
+
+    /// <summary>Tests and the preview: the applications each client has.</summary>
+    public Dictionary<Guid, List<ProgramApplication>> Applications { get; } = [];
+
+    public async Task<IReadOnlyList<ProgramApplication>> GetApplicationsAsync(Guid contactId, CancellationToken ct = default)
+    {
+        await Ready(ct);
+        lock (gate) return Applications.TryGetValue(contactId, out var a) ? a.OrderByDescending(x => x.UpdatedAt).ToList() : [];
     }
 
     /// <summary>Tests and the preview: a contact that's already in the table (as Fuel Intake would have saved it).</summary>

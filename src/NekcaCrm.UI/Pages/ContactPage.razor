@@ -11,6 +11,10 @@ else
     <div class="toolbar">
         <h1>@contact.DisplayName</h1>
         <button @onclick="() => Session.Show(Screen.EditContact, contact.Id)">Edit</button>
+        @if (CanApply)
+        {
+            <a class="button primary" href="@FuelIntakeLink.For(contact.Id)" @onclick="Started">@(applications.Any(a => a.Program == FuelIntakeLink.Program) ? "Open fuel application" : "Start fuel application")</a>
+        }
     </div>
     <div class="columns">
         <section class="card details">
@@ -35,6 +39,24 @@ else
                 <dt>Programs</dt><dd>@string.Join(", ", contact.GroupIds.Select(Session.GroupName).Order())</dd>
                 <dt>Groups</dt><dd><ContactGroupPicker ContactId="contact.Id" /></dd>
             </dl>
+
+            @if (CanApply)
+            {
+                <h2>Applications</h2>
+                @if (applicationsError is not null) { <p class="problem">@applicationsError</p> }
+                else if (applications.Count == 0) { <p class="note">None yet. "Start fuel application" opens Fuel Intake with this client filled in.</p> }
+                <ul class="plain applications">
+                    @foreach (var a in applications)
+                    {
+                        <li>
+                            <strong>@a.ProgramName</strong>
+                            <span class="tag">@(a.Started ? a.Status ?? "In progress" : "Opened, nothing saved yet")</span>
+                            <span class="sub-inline">started @a.CreatedAt.ToLocalTime().ToString("MMM d, yyyy") · last changed @a.UpdatedAt.ToLocalTime().ToString("MMM d, h:mm tt")@(a.CaseNumber is { } n ? $" · case {n}" : "")</span>
+                        </li>
+                    }
+                </ul>
+                <button class="link" @onclick="LoadApplications">Refresh</button>
+            }
 
             <h2>Follow-ups</h2>
             @foreach (var f in followUps)
@@ -119,6 +141,28 @@ else
     private IReadOnlyList<Activity> timeline = [];
     private IReadOnlyList<FollowUp> followUps = [];
     private bool revealed;
+    private IReadOnlyList<ProgramApplication> applications = [];
+    private string? applicationsError;
+    /// <summary>Clients in the shared client table can have a Fuel Intake application.</summary>
+    private bool CanApply => contact is { Kind: ContactKind.Client } && Session.Store.HasProgramApplications;
+
+    private async Task LoadApplications()
+    {
+        if (!CanApply) return;
+        try { applications = await Session.Store.GetApplicationsAsync(Session.Me, ContactId); applicationsError = null; }
+        catch (CrmException ex) { applicationsError = ex.Message; }
+    }
+
+    /// <summary>Fuel Intake opens (it saves a new application at once); show it here when it has.</summary>
+    private async Task Started()
+    {
+        foreach (var wait in new[] { 5, 10, 20 })
+        {
+            await Task.Delay(TimeSpan.FromSeconds(wait));
+            await LoadApplications();
+            StateHasChanged();
+        }
+    }
 
     private ActivityType type = ActivityType.PhoneCall;
     private Direction direction;
@@ -146,6 +190,7 @@ else
     {
         timeline = await Session.Store.GetTimelineAsync(Session.Me, ContactId);
         followUps = await Session.Store.GetFollowUpsAsync(Session.Me, ContactId);
+        await LoadApplications();
     }
 
     private async Task Log()
