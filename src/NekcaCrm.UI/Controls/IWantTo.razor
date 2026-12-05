@@ -1,0 +1,55 @@
+@* "I want to...": the program-specific actions for a contact or a call's caller (Steve, Dec 2026). Each program or
+   connected app adds its actions to ProgramActions.All; everyone sees all of them, greyed out with the reason when
+   one doesn't fit this contact. *@
+@inject CrmSession Session
+
+<div class="iwant @(open ? "open" : "")" @onkeydown="OnKey">
+    <button type="button" class="iwant-button @(Primary ? "primary" : "")" aria-haspopup="menu" aria-expanded="@open" @onclick="() => open = !open">I want to… <span aria-hidden="true">▾</span></button>
+    @if (open)
+    {
+        <div class="iwant-backdrop" @onclick="() => open = false"></div>
+        <div class="iwant-menu" role="menu">
+            @foreach (var (heading, actions) in ProgramActions.Menu(Context, Session.RecentActions))
+            {
+                <div class="group-title">@heading</div>
+                @foreach (var a in actions)
+                {
+                    if (a.Available)
+                    {
+                        <a role="menuitem" class="iwant-item" href="@a.Href" title="@a.Hint" @onclick="() => Picked(a)">
+                            <span class="label">@a.Label</span><span class="hint">@a.Hint</span>
+                        </a>
+                    }
+                    else
+                    {
+                        <span role="menuitem" aria-disabled="true" class="iwant-item off">
+                            <span class="label">@a.Label</span><span class="hint">@a.NotNowWhy</span>
+                        </span>
+                    }
+                }
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ActionContext Context { get; set; } = default!;
+    /// <summary>The main button style (the contact page) or a quiet one (the call panel).</summary>
+    [Parameter] public bool Primary { get; set; }
+    /// <summary>After an action was picked (e.g. look for the new application a little later).</summary>
+    [Parameter] public EventCallback<string> OnPicked { get; set; }
+
+    private bool open;
+
+    private void OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") open = false;
+    }
+
+    private async Task Picked(OfferedAction a)
+    {
+        open = false;
+        Session.RememberAction(a.Id);
+        await OnPicked.InvokeAsync(a.Id);
+    }
+}

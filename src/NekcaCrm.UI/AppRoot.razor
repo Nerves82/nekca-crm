@@ -2,6 +2,7 @@
 @implements IDisposable
 @inject HostInfo Host
 @inject CrmSession Session
+@inject Microsoft.JSInterop.IJSRuntime JS
 
 <header class="app-header">
     <img src="_content/NekcaCrm.UI/nekca-logo.png" alt="NEKCA" />
@@ -36,6 +37,10 @@
         }
     }
     <span class="version">v@(Host.AppVersion)</span>
+    @if (theme is not null)
+    {
+        <button class="theme-toggle" title="@ThemeTitle" aria-label="@ThemeTitle" @onclick="NextTheme">@ThemeIcon</button>
+    }
 </header>
 @if (!Host.IsProduction)
 {
@@ -77,6 +82,30 @@
 </main>
 
 @code {
+    // ---- light / dark mode: System → Light → Dark → System … (same as Fuel Intake)
+    private string? theme; // null until the script answers
+
+    private string ThemeIcon => theme switch { "light" => "☀", "dark" => "☾", _ => "◐" };
+    private string ThemeTitle => theme switch
+    {
+        "light" => "Light mode (click for dark)",
+        "dark" => "Dark mode (click to follow Windows)",
+        _ => "Following Windows light/dark setting (click for light)",
+    };
+
+    private async Task LoadTheme()
+    {
+        try { theme = await JS.InvokeAsync<string>("nekcaCrmTheme.get"); StateHasChanged(); }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException or TaskCanceledException) { /* no script: no button */ }
+    }
+
+    private async Task NextTheme()
+    {
+        var next = theme switch { "system" => "light", "light" => "dark", _ => "system" };
+        try { await JS.InvokeAsync<string>("nekcaCrmTheme.set", next); theme = next; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException or TaskCanceledException) { }
+    }
+
     private ErrorBoundary? pageErrors;
 
     /// <summary>The CRM's own message when there is one (they're written for staff); otherwise a general one.</summary>
@@ -85,6 +114,11 @@
         for (Exception? e = ex; e is not null; e = e.InnerException)
             if (e is CrmException crm) return crm.Message;
         return $"Something went wrong ({ex.GetType().Name}). The details are in the app's log.";
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await LoadTheme();
     }
 
     protected override async Task OnInitializedAsync()

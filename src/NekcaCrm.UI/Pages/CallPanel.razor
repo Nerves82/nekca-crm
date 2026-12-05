@@ -29,10 +29,6 @@
             @if (view.CallerSaved && Access.CanSee(Session.Me, view.Caller))
             {
                 <button class="link" @onclick="() => Session.Show(Screen.Contact, view.Caller.Id)">Open contact</button>
-                @if (view.Caller.Kind == ContactKind.Client && Session.Store.HasProgramApplications)
-                {
-                    <a class="link fuel" href="@FuelIntakeLink.For(view.Caller.Id)" title="Opens Fuel Intake with this client filled in">Start fuel application</a>
-                }
                 @if (CanLink)
                 {
                     <button class="link quiet" title="This call isn't from this contact" @onclick="Unlink">Not this person</button>
@@ -42,6 +38,7 @@
             {
                 <button class="link" @onclick="() => savingCaller = true">Save caller as contact</button>
             }
+            <IWantTo Context="new ActionContext(ActionPlace.Call, Session.Me, view.Caller, ContactSaved: view.CallerSaved && Access.CanSee(Session.Me, view.Caller), SharedClients: Session.Store.HasProgramApplications)" />
         </div>
         @if (savingCaller && !view.CallerSaved)
         {

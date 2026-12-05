@@ -56,6 +56,8 @@ public sealed record CallListSettings
     public IReadOnlyList<string> RecentDepartments { get; init; } = [];
     /// <summary>People last picked as "Asked for" on this computer (ids, newest first).</summary>
     public IReadOnlyList<string> RecentStaff { get; init; } = [];
+    /// <summary>"I want to..." actions last used on this computer (action ids, newest first).</summary>
+    public IReadOnlyList<string> RecentActions { get; init; } = [];
     /// <summary>
     /// The departments the person on this computer works in (ids), for "My departments" on the board. The List doesn't
     /// know who is in which department, so each person picks theirs.
