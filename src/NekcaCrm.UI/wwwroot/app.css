@@ -214,7 +214,7 @@ table.list tr.picked td { background: var(--soft); }
 .side-panel .panel-tools { display: flex; gap: 14px; align-items: center; }
 .side-panel:focus { outline: none; }
 .panel-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 40; }
-.side-panel.floating { position: fixed; z-index: 41; top: 5vh; left: 50%; transform: translateX(-50%); width: min(1100px, calc(100vw - 32px)); max-height: 90vh; padding: 20px 28px; box-shadow: 0 20px 60px rgba(0,0,0,.3); font-size: 15px; }
+.side-panel.floating { position: fixed; z-index: 41; top: 5vh; left: 0; right: 0; margin: 0 auto; width: min(1100px, calc(100vw - 32px)); max-height: 90vh; padding: 20px 28px; box-shadow: 0 20px 60px rgba(0,0,0,.3); font-size: 15px; }
 .side-panel.floating h2 { font-size: 1.4rem; }
 .side-panel.floating .panel-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; align-items: start; }
 .side-panel.floating .col-side h3:first-child { margin-top: 0; }
@@ -444,3 +444,20 @@ ul.contact-tasks li .status { flex: none; }
 .prio-field .segmented { margin: 4px 0 0; }
 .prio-field .segmented button { border-left-width: 1px; }
 .step-who { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+/* the pill picker's list closes on a click outside it (an invisible layer under the list catches the click) */
+.pill-backdrop { position: fixed; inset: 0; z-index: 60; }
+.pill-popover { position: relative; z-index: 61; }
+/* a click-to-open dropdown (ChoiceMenu): the task's status */
+.choice-menu { position: relative; display: inline-block; }
+.choice-button { display: inline-flex; gap: 8px; align-items: center; padding: 4px 12px; border-radius: 999px; font-weight: 600; }
+.choice-button .choice-prefix { font-weight: 400; color: var(--muted); }
+.choice-button.task-todo .choice-current { color: var(--muted); }
+.choice-button.task-inprogress .choice-current { color: var(--warn); }
+.choice-button.task-waiting .choice-current { color: #3d449c; }
+.choice-button.task-done .choice-current { color: var(--good); }
+:root[data-theme="dark"] .choice-button.task-waiting .choice-current { color: #c3c7f7; }
+.choice-list { position: absolute; z-index: 41; top: calc(100% + 4px); left: 0; min-width: 220px; background: var(--card, #fff); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.15); padding: 4px; }
+.choice-item { display: flex; gap: 8px; align-items: center; width: 100%; border: 0; background: none; text-align: left; padding: 6px 8px; border-radius: 6px; }
+.choice-item:hover, .choice-item:focus-visible { background: var(--soft); }
+.choice-item .tick { width: 1em; color: var(--accent); font-weight: 700; }
+.task-status { align-items: center; margin-bottom: 12px; }

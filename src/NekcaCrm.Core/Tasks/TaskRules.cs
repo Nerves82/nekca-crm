@@ -70,6 +70,7 @@ public static class TaskRules
     public static bool Matches(WorkTask t, TaskFilter f, StaffMember me)
     {
         if (f.Mine && !IsMine(t, me)) return false;
+        if (f.MyDepartments && !me.GroupIds.Contains(t.DepartmentId)) return false;
         if (f.DepartmentId is { } d && t.DepartmentId != d) return false;
         if (f.AssigneeId is { } a && t.Assignees.All(p => p.Id != a) && t.Subtasks.All(s => s.AssignedTo?.Id != a)) return false;
         if (f.Search is { } q && !string.IsNullOrWhiteSpace(q))

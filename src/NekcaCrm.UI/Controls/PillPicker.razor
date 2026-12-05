@@ -1,8 +1,8 @@
 @* The standard control for choosing several things (Steve, Dec 2026): picks show as pills with an ×; "+ Add" opens a
-   searchable list, and clicking an item adds it as a pill. Enter picks the first match; Escape closes the list.
+   searchable list, and clicking an item adds it as a pill. Enter picks the first match; Escape or a click outside closes the list.
    Optionally offers to make a new item from what's typed (OnCreate). *@
 
-<div class="pill-picker @(open ? "open" : "")">
+<div class="pill-picker @(open ? "open" : "")" @onkeydown="OnPickerKey">
     @foreach (var id in Selected)
     {
         var name = NameOf(id);
@@ -31,6 +31,8 @@
 
     @if (open)
     {
+        @* a click anywhere outside the list closes it, like the "I want to..." menu *@
+        <div class="pill-backdrop" @onclick="Close"></div>
         <div class="pill-popover" role="dialog" aria-label="@AddLabel">
             @* form="…" names no form, so Enter here picks an item instead of submitting a form around the picker *@
             <input @ref="searchBox" form="pill-picker-no-form" placeholder="@Placeholder" aria-label="@Placeholder" autocomplete="off"
@@ -102,6 +104,18 @@
         if (!focus) return;
         focus = false;
         try { await searchBox.FocusAsync(); } catch (InvalidOperationException) { }
+    }
+
+    private void Close()
+    {
+        open = false;
+        search = "";
+    }
+
+    /// <summary>Esc closes the list wherever the focus is in the picker (the search box, an option, the + button).</summary>
+    private void OnPickerKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape" && open) Close();
     }
 
     private async Task OnKey(KeyboardEventArgs e)
