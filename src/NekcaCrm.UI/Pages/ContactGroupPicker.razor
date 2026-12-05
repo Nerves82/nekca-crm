@@ -41,8 +41,12 @@
 
     private async Task Load()
     {
-        all = await Session.Store.GetContactGroupsAsync(Session.Me);
-        mine = await Session.Store.GetContactGroupIdsAsync(Session.Me, ContactId);
+        try
+        {
+            all = await Session.Store.GetContactGroupsAsync(Session.Me);
+            mine = await Session.Store.GetContactGroupIdsAsync(Session.Me, ContactId);
+        }
+        catch (CrmException) { /* the groups just don't show */ }
     }
 
     /// <summary>Typing the name of an existing group adds to it; a new name makes the group first.</summary>

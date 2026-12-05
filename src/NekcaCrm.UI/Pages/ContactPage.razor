@@ -2,7 +2,7 @@
 
 @if (contact is null)
 {
-    <p class="problem">This contact doesn't exist or isn't in your program groups.</p>
+    <p class="problem">@(loadError ?? "This contact doesn't exist or isn't in your program groups.")</p>
     <button class="link" @onclick="() => Session.Show(Screen.Contacts)">Back to contacts</button>
 }
 else
@@ -141,6 +141,7 @@ else
     private IReadOnlyList<Activity> timeline = [];
     private IReadOnlyList<FollowUp> followUps = [];
     private bool revealed;
+    private string? loadError;
     private IReadOnlyList<ProgramApplication> applications = [];
     private string? applicationsError;
     /// <summary>Clients in the shared client table can have a Fuel Intake application.</summary>
@@ -177,7 +178,8 @@ else
 
     protected override async Task OnInitializedAsync()
     {
-        contact = await Session.Store.GetContactAsync(Session.Me, ContactId);
+        try { contact = await Session.Store.GetContactAsync(Session.Me, ContactId); }
+        catch (CrmException ex) { loadError = ex.Message; return; }
         occurred = Minute(Session.Now.DateTime);
         newDue = Session.Today.AddDays(1).ToDateTime(TimeOnly.MinValue);
         newAssignee = Session.Me.Id;

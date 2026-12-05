@@ -37,6 +37,9 @@ app.Run();
 static InMemoryContactStore PreviewContacts(FakeCrmData data)
 {
     var store = new InMemoryContactStore { Delay = TimeSpan.FromSeconds(0.3) };
+    // NEKCA_CRM_FAKE_CONTACTS_FAIL=1: the database's client tables are out of date (shows how the screens cope)
+    if (Environment.GetEnvironmentVariable("NEKCA_CRM_FAKE_CONTACTS_FAIL") == "1")
+        store.FailWith = "Contacts can't be saved in this database yet: its client tables need Fuel Intake's update that adds contact kinds (update 4). Ask Steve to run it.";
     foreach (var c in data.Contacts.Take(40)) store.Add(c);
     // two made-up clients already have a Crisis Fuel application
     var now = DateTimeOffset.Now;

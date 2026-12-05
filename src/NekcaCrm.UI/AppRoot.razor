@@ -49,6 +49,9 @@
     }
     else
     {
+        @* a screen that fails (the database can't be reached, its tables are out of date...) says why; the app stays open *@
+        <ErrorBoundary @ref="pageErrors" @key="(Session.Screen, Session.ContactId, Session.Me.Id)">
+            <ChildContent>
         @switch (Session.Screen)
         {
             case Screen.Contact when Session.ContactId is { } id: <ContactPage @key="(id, Session.Me.Id)" ContactId="id" /> break;
@@ -58,10 +61,32 @@
             case Screen.Settings: <SettingsPage @key="Session.Me.Id" /> break;
             default: <CallBoardPage @key="Session.Me.Id" /> break;
         }
+            </ChildContent>
+            <ErrorContent Context="ex">
+                <div class="card">
+                    <h2>This screen couldn't open</h2>
+                    <p class="problem">@(PlainMessage(ex))</p>
+                    <div class="row">
+                        <button class="primary" @onclick="() => pageErrors?.Recover()">Try again</button>
+                        <button @onclick="() => { pageErrors?.Recover(); Session.Show(Screen.Calls); }">Back to calls</button>
+                    </div>
+                </div>
+            </ErrorContent>
+        </ErrorBoundary>
     }
 </main>
 
 @code {
+    private ErrorBoundary? pageErrors;
+
+    /// <summary>The CRM's own message when there is one (they're written for staff); otherwise a general one.</summary>
+    private static string PlainMessage(Exception ex)
+    {
+        for (Exception? e = ex; e is not null; e = e.InnerException)
+            if (e is CrmException crm) return crm.Message;
+        return $"Something went wrong ({ex.GetType().Name}). The details are in the app's log.";
+    }
+
     protected override async Task OnInitializedAsync()
     {
         Session.Changed += Refresh;

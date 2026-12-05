@@ -139,11 +139,16 @@ else
         await Load();
     }
 
-    private async Task LoadGroups() => groups = await Session.Store.GetContactGroupsAsync(Session.Me);
+    private async Task LoadGroups()
+    {
+        try { groups = await Session.Store.GetContactGroupsAsync(Session.Me); }
+        catch (CrmException ex) { error = ex.Message; }
+    }
 
     private async Task Load()
     {
-        results = await Session.Store.SearchContactsAsync(Session.Me, Session.Query, Session.ContactGroupFilter);
+        try { results = await Session.Store.SearchContactsAsync(Session.Me, Session.Query, Session.ContactGroupFilter); }
+        catch (CrmException ex) { error = ex.Message; results = []; return; }
         // a selection only covers contacts still listed
         selected.IntersectWith(results.Select(c => c.Id));
     }

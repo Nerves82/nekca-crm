@@ -5,7 +5,7 @@
 
 @if (missing)
 {
-    <p class="problem">This contact doesn't exist or isn't in your program groups.</p>
+    <p class="problem">@(error ?? "This contact doesn't exist or isn't in your program groups.")</p>
 }
 else
 {
@@ -92,7 +92,8 @@ else
     {
         if (ContactId is { } id)
         {
-            original = await Session.Store.GetContactAsync(Session.Me, id);
+            try { original = await Session.Store.GetContactAsync(Session.Me, id); }
+            catch (CrmException ex) { error = ex.Message; missing = true; return; }
             if (original is null) { missing = true; return; }
             (kind, first, last, org) = (original.Kind, original.FirstName, original.LastName, original.Organization ?? "");
             (phone, email) = (Phone.Format(original.Phone), original.Email ?? "");
@@ -128,7 +129,8 @@ else
             if (original is null && !checkedMatches)
             {
                 checkedMatches = true;
-                matches = await Session.Store.FindPossibleMatchesAsync(Session.Me, c);
+                try { matches = await Session.Store.FindPossibleMatchesAsync(Session.Me, c); }
+                catch (CrmException) { matches = []; } // the duplicate check is a help; saving says what's wrong
                 if (matches.Count > 0) { error = null; return; }
             }
             var saved = await Session.Store.SaveContactAsync(Session.Me, c);
