@@ -20,15 +20,10 @@
         </header>
         <div class="panel-body">
         <div class="col-main">
-            <div class="status-row">
-                <span class="status task-@t.Lane.ToString().ToLowerInvariant()">@TaskRules.Text(t.Lane)</span>
+            <div class="status-row task-status">
+                <ChoiceMenu Label="Status: which lane the task is in" Prefix="Status" ButtonClass="@($"task-{t.Lane.ToString().ToLowerInvariant()}")"
+                            Choices="StatusChoices" Value="@t.Lane.ToString()" ValueChanged="SetStatus" />
                 @if (t.Due is { } d && !t.IsDone) { <span class="due-flag @TaskRules.DueState(t, Session.Today).ToString().ToLowerInvariant()">@TaskRules.DueText(d, Session.Today)</span> }
-            </div>
-            <div class="row actions lane-buttons" role="group" aria-label="Move to">
-                @foreach (var lane in TaskRules.Lanes.Where(l => l != t.Lane))
-                {
-                    <button class="@(lane == TaskLane.Done ? "primary" : "")" @onclick="() => Move(lane)">@MoveLabel(t, lane)</button>
-                }
             </div>
 
             <label>Title
@@ -179,13 +174,10 @@
         assignees = t.Assignees.Select(Session.StaffIdOf).ToList();
     }
 
-    private static string MoveLabel(WorkTask t, TaskLane lane) => lane switch
-    {
-        TaskLane.InProgress => t.IsDone ? "Reopen" : "I'm on it",
-        TaskLane.Waiting => "Waiting on someone",
-        TaskLane.Done => "✓ Done",
-        _ => t.IsDone ? "Reopen as To do" : "Back to To do",
-    };
+    private static readonly IReadOnlyList<(string Key, string Text, string Class)> StatusChoices =
+        TaskRules.Lanes.Select(l => (l.ToString(), TaskRules.Text(l), $"task-{l.ToString().ToLowerInvariant()}")).ToList();
+
+    private Task SetStatus(string key) => Enum.TryParse<TaskLane>(key, out var lane) ? Move(lane) : Task.CompletedTask;
 
     private async Task Run(Func<Task<WorkTask>> change)
     {

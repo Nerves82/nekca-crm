@@ -447,3 +447,17 @@ ul.contact-tasks li .status { flex: none; }
 /* the pill picker's list closes on a click outside it (an invisible layer under the list catches the click) */
 .pill-backdrop { position: fixed; inset: 0; z-index: 60; }
 .pill-popover { position: relative; z-index: 61; }
+/* a click-to-open dropdown (ChoiceMenu): the task's status */
+.choice-menu { position: relative; display: inline-block; }
+.choice-button { display: inline-flex; gap: 8px; align-items: center; padding: 4px 12px; border-radius: 999px; font-weight: 600; }
+.choice-button .choice-prefix { font-weight: 400; color: var(--muted); }
+.choice-button.task-todo .choice-current { color: var(--muted); }
+.choice-button.task-inprogress .choice-current { color: var(--warn); }
+.choice-button.task-waiting .choice-current { color: #3d449c; }
+.choice-button.task-done .choice-current { color: var(--good); }
+:root[data-theme="dark"] .choice-button.task-waiting .choice-current { color: #c3c7f7; }
+.choice-list { position: absolute; z-index: 41; top: calc(100% + 4px); left: 0; min-width: 220px; background: var(--card, #fff); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.15); padding: 4px; }
+.choice-item { display: flex; gap: 8px; align-items: center; width: 100%; border: 0; background: none; text-align: left; padding: 6px 8px; border-radius: 6px; }
+.choice-item:hover, .choice-item:focus-visible { background: var(--soft); }
+.choice-item .tick { width: 1em; color: var(--accent); font-weight: 700; }
+.task-status { align-items: center; margin-bottom: 12px; }

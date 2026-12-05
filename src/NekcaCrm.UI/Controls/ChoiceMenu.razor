@@ -1,0 +1,48 @@
+@* A dropdown that opens on a click and stays open (the browser's own dropdown misbehaved in the Windows app: it picked
+   whatever was under the mouse unless the button was held). Shows the current choice; a click outside or Esc closes it. *@
+
+<div class="choice-menu @(open ? "open" : "")" @onkeydown="OnKey">
+    <button type="button" class="choice-button @ButtonClass" aria-haspopup="listbox" aria-expanded="@open" aria-label="@Label" title="@Label"
+            @onclick="() => open = !open">
+        @if (Prefix is { Length: > 0 }) { <span class="choice-prefix">@Prefix</span> }
+        <span class="choice-current">@(Choices.FirstOrDefault(c => c.Key == Value).Text ?? Value)</span>
+        <span aria-hidden="true">▾</span>
+    </button>
+    @if (open)
+    {
+        <div class="iwant-backdrop" @onclick="() => open = false"></div>
+        <div class="choice-list" role="listbox" aria-label="@Label">
+            @foreach (var c in Choices)
+            {
+                var choice = c;
+                <button type="button" role="option" aria-selected="@(choice.Key == Value)" class="choice-item @(choice.Key == Value ? "current" : "")"
+                        @onclick="() => Pick(choice.Key)">
+                    <span class="tick" aria-hidden="true">@(choice.Key == Value ? "✓" : "")</span>
+                    <span class="status @choice.Class">@choice.Text</span>
+                </button>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<(string Key, string Text, string Class)> Choices { get; set; } = [];
+    [Parameter] public string Value { get; set; } = "";
+    [Parameter] public EventCallback<string> ValueChanged { get; set; }
+    [Parameter] public string Label { get; set; } = "Choose";
+    [Parameter] public string? Prefix { get; set; }
+    [Parameter] public string? ButtonClass { get; set; }
+
+    private bool open;
+
+    private void OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") open = false;
+    }
+
+    private async Task Pick(string key)
+    {
+        open = false;
+        if (key != Value) await ValueChanged.InvokeAsync(key);
+    }
+}
