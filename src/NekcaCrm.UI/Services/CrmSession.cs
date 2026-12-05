@@ -246,6 +246,21 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Cor
         return i < 0 ? "dept-none" : $"dept-c{i % 16}";
     }
 
+    /// <summary>"I want to..." actions last used on this computer, newest first.</summary>
+    public IReadOnlyList<string> RecentActions => LoadPrefs()?.RecentActions ?? [];
+
+    public void RememberAction(string actionId)
+    {
+        if (prefs is null) return;
+        try
+        {
+            var p = prefs.Load();
+            prefs.Save(p with { RecentActions = Recent.Push(p.RecentActions, [actionId]) });
+            cachedPrefs = null;
+        }
+        catch (IOException) { /* a preference only */ }
+    }
+
     public void RememberPicks(Guid departmentId, IEnumerable<Guid> staffIds)
     {
         if (prefs is null) return;

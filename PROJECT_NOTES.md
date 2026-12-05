@@ -169,3 +169,15 @@ Goal (Steve, Dec 4): one click from a call to a Fuel Intake application. Step 1 
 - How many staff, and which programs besides Crisis Fuel will use it first?
 - First step: move Fuel Intake onto the database, or design the agency-wide data model first? (Plan recommends
   designing the core model first, then moving Fuel Intake as the first program.)
+
+## "I want to..." program actions, and light / dark mode (2026-12-05)
+
+- Steve: anything specific to one program (like starting a fuel application) goes in an **"I want to..."** menu on
+  calls and contacts, so more programs and apps can be added as they connect. Answers: show every action to everyone
+  for now (role filtering maybe later); actions are built in (new ones ship with an update). Core:
+  `Actions/ProgramActions.All` (add new entries there), grouped by program, this computer's recent picks first; an
+  action that doesn't fit the contact is greyed out with the reason. `ProgramAction.OnlyForGroups` is ready for role
+  filtering. Core actions (notes, status, follow-ups) stay ordinary buttons.
+- Choosing several things uses the "+" pill picker (`Controls/PillPicker`), the standard in both apps.
+- Light / dark: the header's ◐/☀/☾ button cycles follow Windows → light → dark, kept per computer (`theme.js`), same as
+  Fuel Intake. Dark styles hang off `:root[data-theme="dark"]`, not the media query.

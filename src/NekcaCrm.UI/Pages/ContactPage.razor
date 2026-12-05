@@ -11,10 +11,8 @@ else
     <div class="toolbar">
         <h1>@contact.DisplayName</h1>
         <button @onclick="() => Session.Show(Screen.EditContact, contact.Id)">Edit</button>
-        @if (CanApply)
-        {
-            <a class="button primary" href="@FuelIntakeLink.For(contact.Id)" @onclick="Started">@(applications.Any(a => a.Program == FuelIntakeLink.Program) ? "Open fuel application" : "Start fuel application")</a>
-        }
+        <IWantTo Primary="true" OnPicked="ActionPicked"
+                 Context="new ActionContext(ActionPlace.Contact, Session.Me, contact, ContactSaved: true, SharedClients: Session.Store.HasProgramApplications, Applications: applications)" />
     </div>
     <div class="columns">
         <section class="card details">
@@ -44,7 +42,7 @@ else
             {
                 <h2>Applications</h2>
                 @if (applicationsError is not null) { <p class="problem">@applicationsError</p> }
-                else if (applications.Count == 0) { <p class="note">None yet. "Start fuel application" opens Fuel Intake with this client filled in.</p> }
+                else if (applications.Count == 0) { <p class="note">None yet. "I want to… → Start a fuel application" opens Fuel Intake with this client filled in.</p> }
                 <ul class="plain applications">
                     @foreach (var a in applications)
                     {
@@ -153,6 +151,8 @@ else
         try { applications = await Session.Store.GetApplicationsAsync(Session.Me, ContactId); applicationsError = null; }
         catch (CrmException ex) { applicationsError = ex.Message; }
     }
+
+    private Task ActionPicked(string id) => id == ProgramActions.StartFuelApplication ? Started() : Task.CompletedTask;
 
     /// <summary>Fuel Intake opens (it saves a new application at once); show it here when it has.</summary>
     private async Task Started()
