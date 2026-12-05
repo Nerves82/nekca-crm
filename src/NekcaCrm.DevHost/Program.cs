@@ -1,3 +1,4 @@
+using NekcaCrm.Core.Model;
 using NekcaCrm.Core.Contacts;
 using NekcaCrm.Core;
 using NekcaCrm.Core.CallExtras;
@@ -37,6 +38,10 @@ static InMemoryContactStore PreviewContacts(FakeCrmData data)
 {
     var store = new InMemoryContactStore { Delay = TimeSpan.FromSeconds(0.3) };
     foreach (var c in data.Contacts.Take(40)) store.Add(c);
+    // two made-up clients already have a Crisis Fuel application
+    var now = DateTimeOffset.Now;
+    foreach (var (c, status) in data.Contacts.Where(c => c.Kind == ContactKind.Client).Take(2).Zip(new[] { "Approved", (string?)null }))
+        store.Applications[c.Id] = [new ProgramApplication(Guid.NewGuid(), FuelIntakeLink.Program, status, null, now.AddDays(-12), now.AddDays(-2), true)];
     return store;
 }
 

@@ -162,6 +162,20 @@ public sealed class SqlContactStore(string connectionString, bool testData) : IC
         }, ct);
     }
 
+    public Task<IReadOnlyList<ProgramApplication>> GetApplicationsAsync(Guid contactId, CancellationToken ct = default) => Run(async conn =>
+    {
+        var list = new List<ProgramApplication>();
+        await using var cmd = new SqlCommand("""
+            SELECT CaseId, Program, JSON_VALUE(Answers, '$.application.status'), CaseNumber, CreatedAt, UpdatedAt, FormVersion
+            FROM crm.ProgramCase WHERE ClientId = @id AND DeletedAt IS NULL ORDER BY UpdatedAt DESC
+            """, conn);
+        cmd.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = contactId;
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+            list.Add(new ProgramApplication(r.GetGuid(0), r.GetString(1), Str(r, 2), Str(r, 3), r.GetDateTimeOffset(4), r.GetDateTimeOffset(5), r.GetInt32(6) > 0));
+        return (IReadOnlyList<ProgramApplication>)list;
+    }, ct);
+
     /// <summary>Runs <paramref name="select"/> (columns as <see cref="Columns"/>, crm.Client as c) and adds each contact's staff groups.</summary>
     private static async Task<IReadOnlyList<Contact>> ReadAsync(SqlConnection conn, string select, IEnumerable<SqlParameter> parameters, CancellationToken ct, SqlTransaction? tx = null)
     {

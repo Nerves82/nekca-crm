@@ -187,4 +187,27 @@ public class SharedContactsTests
         var found = await store.FindPossibleMatchesAsync(admin, new Contact { FirstName = "X", LastName = existing.LastName.ToUpperInvariant(), Phone = existing.Phone });
         Assert.Equal(existing.Id, found[0].Id);
     }
+
+    [Fact]
+    public async Task A_clients_fuel_applications_come_from_the_shared_table()
+    {
+        var s = await Make();
+        Assert.True(s.Store.HasProgramApplications);
+        var saved = await s.Store.SaveContactAsync(s.Me, Fake("Robin", "Applicant", "8025550142", s.Call.Call.DepartmentId));
+        Assert.Empty(await s.Store.GetApplicationsAsync(s.Me, saved.Id));
+        s.Contacts.Applications[saved.Id] = [new ProgramApplication(Guid.NewGuid(), FuelIntakeLink.Program, "Approved", "T123", Now, Now, true)];
+        var a = Assert.Single(await s.Store.GetApplicationsAsync(s.Me, saved.Id));
+        Assert.Equal(("Crisis Fuel", "Approved"), (a.ProgramName, a.Status));
+        Assert.Equal($"nekca-fuel-intake://client/{saved.Id:D}", FuelIntakeLink.For(saved.Id));
+        await Assert.ThrowsAsync<CrmException>(() => s.Store.GetApplicationsAsync(s.Me, Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task Without_the_shared_table_there_are_no_applications()
+    {
+        var data = FakeCrmData.Generate(Now);
+        ICrmStore store = new InMemoryCrmStore(new FixedClock(Now), data);
+        Assert.False(store.HasProgramApplications);
+        Assert.Empty(await store.GetApplicationsAsync(data.Staff[0], data.Contacts[0].Id));
+    }
 }

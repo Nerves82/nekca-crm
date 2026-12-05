@@ -49,6 +49,14 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
     public bool UsesExtras => extras is not null;
     /// <summary>Contacts are in the shared contacts table, which never holds SSNs or dates of birth.</summary>
     public bool ContactsHoldPrivateDetails => contacts is null && inner.ContactsHoldPrivateDetails;
+    public bool HasProgramApplications => contacts is not null;
+
+    public async Task<IReadOnlyList<ProgramApplication>> GetApplicationsAsync(StaffMember me, Guid contactId)
+    {
+        if (contacts is null) return [];
+        if (await FindContactAsync(me, contactId) is null) throw new CrmException("That contact doesn't exist, or you can't see it.");
+        return await contacts.GetApplicationsAsync(contactId);
+    }
     public string Source => $"Microsoft List: {settings.ListName}";
     public DateTimeOffset? LastSynced => lastSync == DateTimeOffset.MinValue ? null : lastSync;
     public bool Syncing { get; private set; }

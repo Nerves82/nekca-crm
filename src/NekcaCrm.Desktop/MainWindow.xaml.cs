@@ -48,7 +48,7 @@ public partial class MainWindow : Window
         // "Call" buttons are msteams: links: let Windows open them (Teams), never the app's own view
         Blazor.UrlLoading += (_, e) =>
         {
-            if (e.Url.Scheme is "msteams" or "tel" or "sip" or "mailto")
+            if (e.Url.Scheme is "msteams" or "tel" or "sip" or "mailto" or FuelIntakeLink.Scheme)
                 e.UrlLoadingStrategy = Microsoft.AspNetCore.Components.WebView.UrlLoadingStrategy.OpenExternally;
         };
         Blazor.BlazorWebViewInitialized += (_, e) =>

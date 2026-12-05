@@ -113,6 +113,23 @@ public class SqlContactStoreTests(TestDatabase db) : IClassFixture<TestDatabase>
     }
 
     [SkippableFact]
+    public async Task A_clients_Fuel_Intake_applications_are_read_with_their_status()
+    {
+        var store = await Store();
+        var c = await store.SaveAsync(Fake("Casey", "Hasapp", "8025550110"), "Robin Frontdesk");
+        Assert.Empty(await store.GetApplicationsAsync(c.Id));
+        await db.ScalarAsync<int>($$$"""
+            INSERT crm.ProgramCase (ClientId, Program, CaseNumber, FolderName, FormVersion, Answers, IsTestData)
+            VALUES ('{{{c.Id}}}', 'CrisisFuel', 'T555', '_TEST Hasapp, Casey', 1, '{"application":{"status":"Approved"}}', 1),
+                   ('{{{c.Id}}}', 'CrisisFuel', NULL, '_TEST Hasapp, Casey (2)', 0, '{}', 1);
+            UPDATE crm.ProgramCase SET DeletedAt = SYSDATETIMEOFFSET() WHERE FolderName = '_TEST Hasapp, Casey (2)';
+            SELECT 1
+            """);
+        var a = Assert.Single(await store.GetApplicationsAsync(c.Id));
+        Assert.Equal(("CrisisFuel", "Approved", "T555", true), (a.Program, a.Status, a.CaseNumber, a.Started));
+    }
+
+    [SkippableFact]
     public async Task GetMany_leaves_out_deleted_and_unknown_contacts()
     {
         var store = await Store();

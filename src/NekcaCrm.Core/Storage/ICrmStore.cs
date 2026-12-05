@@ -63,6 +63,11 @@ public interface ICrmStore
     /// keeps those): the contact screens then don't ask for them.
     /// </summary>
     bool ContactsHoldPrivateDetails => true;
+    /// <summary>True when contacts are in the shared client table, so a client's Fuel Intake application can be started or opened.</summary>
+    bool HasProgramApplications => false;
+    /// <summary>The contact's program applications (Fuel Intake), most recent first; none without the shared client table.</summary>
+    Task<IReadOnlyList<Contacts.ProgramApplication>> GetApplicationsAsync(StaffMember me, Guid contactId) =>
+        Task.FromResult<IReadOnlyList<Contacts.ProgramApplication>>([]);
 
     Task<IReadOnlyList<Activity>> GetTimelineAsync(StaffMember me, Guid contactId);
     Task<Activity> LogActivityAsync(StaffMember me, Activity activity);
