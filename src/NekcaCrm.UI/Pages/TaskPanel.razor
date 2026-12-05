@@ -1,0 +1,241 @@
+@* A task's details: everything saves as it's changed (like the call panel), every change is written in its history. *@
+@inject CrmSession Session
+
+@if (Session.TaskPanelExpanded) { <div class="panel-backdrop" @onclick="ToggleExpanded" title="Back to the side panel"></div> }
+<aside class="side-panel task-panel @(Session.TaskPanelExpanded ? "floating" : "")" aria-label="Task details" tabindex="-1" @ref="panelEl" @onkeydown="OnKey">
+    @if (task is null)
+    {
+        <header><h2>Task</h2><button class="link" @onclick="() => Close.InvokeAsync()">Close</button></header>
+        <p class="note">@(loading ? "Loading…" : error ?? "This task isn't there any more. Someone may have deleted it.")</p>
+    }
+    else
+    {
+        var t = task;
+        <header>
+            <h2>Task #@t.Number</h2>
+            <span class="panel-tools">
+                <button class="link expand" @onclick="ToggleExpanded" title="@(Session.TaskPanelExpanded ? "Back to the side panel (Esc)" : "Open in a large view")">@(Session.TaskPanelExpanded ? "⤡ Side panel" : "⤢ Expand")</button>
+                <button class="link" @onclick="() => Close.InvokeAsync()">Close</button>
+            </span>
+        </header>
+        <div class="panel-body">
+        <div class="col-main">
+            <div class="status-row">
+                <span class="status task-@t.Lane.ToString().ToLowerInvariant()">@TaskRules.Text(t.Lane)</span>
+                @if (t.Due is { } d && !t.IsDone) { <span class="due-flag @TaskRules.DueState(t, Session.Today).ToString().ToLowerInvariant()">@TaskRules.DueText(d, Session.Today)</span> }
+            </div>
+            <div class="row actions lane-buttons" role="group" aria-label="Move to">
+                @foreach (var lane in TaskRules.Lanes.Where(l => l != t.Lane))
+                {
+                    <button class="@(lane == TaskLane.Done ? "primary" : "")" @onclick="() => Move(lane)">@MoveLabel(t, lane)</button>
+                }
+            </div>
+
+            <label>Title
+                <input @bind="title" @bind:after="SaveDetails" maxlength="@TaskRules.TitleMax" />
+            </label>
+            <label>Details
+                <textarea rows="3" @bind="description" @bind:after="SaveDetails" placeholder="Anything the next person needs to know"></textarea>
+            </label>
+            <label>Program
+                <select @bind="departmentId" @bind:after="SaveDetails">
+                    <option value="@Guid.Empty">No program</option>
+                    @foreach (var g in Session.Groups.Where(g => !g.Retired || g.Id == t.DepartmentId)) { <option value="@g.Id">@g.Name</option> }
+                    @if (t.DepartmentId != Guid.Empty && Session.Groups.All(g => g.Id != t.DepartmentId)) { <option value="@t.DepartmentId">@t.DepartmentName</option> }
+                </select>
+            </label>
+            <div class="field">
+                <span class="field-label">Assigned to</span>
+                <PeoplePicker @bind-Selected="assignees" @bind-Selected:after="SaveDetails" DepartmentId="@(departmentId == Guid.Empty ? null : departmentId)" />
+            </div>
+            <div class="row two">
+                <label>Due date
+                    <input type="date" @bind="due" @bind:after="SaveDetails" />
+                </label>
+                <label>Priority
+                    <select @bind="priority" @bind:after="SaveDetails">
+                        @foreach (var p in Enum.GetValues<TaskPriority>()) { <option value="@p">@TaskRules.Text(p)</option> }
+                    </select>
+                </label>
+            </div>
+            <p class="save-state @(saveState == "Saved" ? "ok" : "")" aria-live="polite">@(saveState ?? "Changes here save as you make them.")</p>
+
+            @if (t.ContactId is { } contactId || t.CallNumber is not null)
+            {
+                <div class="caller-found">
+                    @if (t.ContactId is { } cid)
+                    {
+                        <div>👤 <strong>@(t.ContactName ?? "Contact")</strong> <button class="link" @onclick="() => Session.Show(Screen.Contact, cid)">Open contact</button></div>
+                    }
+                    @if (t.CallNumber is { } n) { <div class="sub-inline">Made from call #@n</div> }
+                </div>
+            }
+            <p class="sub-inline">Made by @t.CreatedBy · @t.CreatedAt.ToLocalTime().ToString("ddd MMM d, h:mm tt")@(t.DoneAt is { } done ? $" · done {done.ToLocalTime():MMM d}" : "")</p>
+            @if (TaskRules.CanDelete(t, Session.Me))
+            {
+                @if (confirmDelete)
+                {
+                    <div class="confirm-delete" role="alert">
+                        Delete task #@t.Number for everyone? This can't be undone. (Moving it to Done keeps it.)
+                        <div class="row actions">
+                            <button class="danger" @onclick="Delete">Delete it</button>
+                            <button @onclick="() => confirmDelete = false">Keep it</button>
+                        </div>
+                    </div>
+                }
+                else { <button class="link quiet" @onclick="() => confirmDelete = true">Delete task</button> }
+            }
+        </div>
+        <div class="col-side">
+            <h3>
+                Subtasks
+                @if (t.Subtasks.Count > 0) { <span class="sub-inline">@t.Subtasks.Count(s => s.Done) of @t.Subtasks.Count done</span> }
+            </h3>
+            <ul class="subtasks">
+                @foreach (var s in t.Subtasks)
+                {
+                    <li class="@(s.Done ? "done" : "")">
+                        <label class="check"><input type="checkbox" checked="@s.Done" @onchange="e => Tick(s, e)" /> <span>@s.Title</span></label>
+                        @if (s.AssignedTo is { } who) { <span class="avatar @(TaskRules.Same(who, Session.Me) ? "me" : "")" title="@who.Name">@(TaskRules.Same(who, Session.Me) ? "Me" : CrmSession.ShortName(who))</span> }
+                        <button class="pill-x" title="Remove this subtask" aria-label="@($"Remove {s.Title}")" @onclick="() => RemoveStep(s)">×</button>
+                    </li>
+                }
+            </ul>
+            <form class="step-add" @onsubmit="AddStep" @onsubmit:preventDefault="true">
+                <input @bind="newStep" @bind:event="oninput" maxlength="@TaskRules.TitleMax" placeholder="Add a step, e.g. Get the printer quote" aria-label="New subtask" />
+                <select @bind="newStepWho" aria-label="Whose step">
+                    <option value="@Guid.Empty">Anyone</option>
+                    @foreach (var s in Session.Staff.OrderBy(s => s.Name)) { <option value="@s.Id">@s.Name</option> }
+                </select>
+                <button type="submit" disabled="@string.IsNullOrWhiteSpace(newStep)">Add</button>
+            </form>
+
+            <h3>Notes and history</h3>
+            <textarea rows="2" @bind="note" @bind:event="oninput" placeholder="Add a note, e.g. Printer says Friday" aria-label="Note"></textarea>
+            <div class="row actions">
+                <button @onclick="AddNote" disabled="@string.IsNullOrWhiteSpace(note)">Add note</button>
+            </div>
+            @if (error is not null) { <p class="problem" role="alert">@error</p> }
+            <ol class="events">
+                @foreach (var n in t.Notes.Reverse())
+                {
+                    <li class="event @(n.IsChange ? "note change" : "")"><div class="when">@n.At.ToLocalTime().ToString("MMM d, h:mm tt") · @n.ByName</div><div>@n.Text</div></li>
+                }
+                <li class="event note change"><div class="when">@t.CreatedAt.ToLocalTime().ToString("MMM d, h:mm tt") · @t.CreatedBy</div><div>Made the task</div></li>
+            </ol>
+        </div>
+        </div>
+    }
+</aside>
+
+@code {
+    [Parameter] public Guid TaskId { get; set; }
+    /// <summary>The task as the board already has it, so the panel shows at once.</summary>
+    [Parameter] public WorkTask? Initial { get; set; }
+    [Parameter] public EventCallback Changed { get; set; }
+    [Parameter] public EventCallback Close { get; set; }
+
+    private WorkTask? task;
+    private bool loading = true, confirmDelete;
+    private string? error, saveState;
+    private string title = "", description = "", note = "", newStep = "";
+    private Guid departmentId, newStepWho;
+    private IReadOnlyList<Guid> assignees = [];
+    private DateOnly? due;
+    private TaskPriority priority;
+    private ElementReference panelEl;
+    private bool shownLarge;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Initial is { } first) Show(first);
+        try { if (await Session.Tasks.GetAsync(TaskId) is { } fresh) Show(fresh); else task = null; }
+        catch (CrmException ex) { error = ex.Message; }
+        finally { loading = false; }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // focus the large view when it opens, so Esc works straight away
+        var grew = Session.TaskPanelExpanded && !shownLarge;
+        shownLarge = Session.TaskPanelExpanded;
+        if (!grew) return;
+        try { await panelEl.FocusAsync(); } catch (InvalidOperationException) { }
+    }
+
+    private void ToggleExpanded() => Session.TaskPanelExpanded = !Session.TaskPanelExpanded;
+
+    private void OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape" && Session.TaskPanelExpanded) Session.TaskPanelExpanded = false;
+    }
+
+    private void Show(WorkTask t)
+    {
+        task = t;
+        (title, description, departmentId, due, priority) = (t.Title, t.Description, t.DepartmentId, t.Due, t.Priority);
+        assignees = t.Assignees.Select(Session.StaffIdOf).ToList();
+    }
+
+    private static string MoveLabel(WorkTask t, TaskLane lane) => lane switch
+    {
+        TaskLane.InProgress => t.IsDone ? "Reopen" : "I'm on it",
+        TaskLane.Waiting => "Waiting on someone",
+        TaskLane.Done => "✓ Done",
+        _ => t.IsDone ? "Reopen as To do" : "Back to To do",
+    };
+
+    private async Task Run(Func<Task<WorkTask>> change)
+    {
+        try
+        {
+            Show(await change());
+            error = null;
+            await Changed.InvokeAsync();
+        }
+        catch (CrmException ex) { error = ex.Message; }
+    }
+
+    private Task Move(TaskLane lane) => Run(() => Session.Tasks.MoveAsync(Session.Me, TaskId, lane));
+
+    private async Task SaveDetails()
+    {
+        if (task is null) return;
+        saveState = "Saving…";
+        StateHasChanged();
+        var people = assignees.Select(id => task.Assignees.FirstOrDefault(p => Session.StaffIdOf(p) == id) ?? Session.Person(id)).ToList();
+        var name = departmentId == task.DepartmentId ? task.DepartmentName : Session.GroupName(departmentId);
+        await Run(() => Session.Tasks.UpdateAsync(Session.Me, TaskId, new TaskDetails(title, description, departmentId, name, people, due, priority)));
+        saveState = error is null ? "Saved" : "Not saved: see the message below.";
+        if (error is not null && task is not null) Show(task); // put back what's saved
+    }
+
+    private Task Tick(Subtask s, ChangeEventArgs e) => Run(() => Session.Tasks.SetSubtaskDoneAsync(Session.Me, TaskId, s.Id, e.Value is true));
+
+    private Task RemoveStep(Subtask s) => Run(() => Session.Tasks.RemoveSubtaskAsync(Session.Me, TaskId, s.Id));
+
+    private async Task AddStep()
+    {
+        if (string.IsNullOrWhiteSpace(newStep)) return;
+        var who = newStepWho == Guid.Empty ? null : Session.Person(newStepWho);
+        await Run(() => Session.Tasks.AddSubtaskAsync(Session.Me, TaskId, newStep, who));
+        if (error is null) newStep = "";
+    }
+
+    private async Task AddNote()
+    {
+        await Run(() => Session.Tasks.AddNoteAsync(Session.Me, TaskId, note));
+        if (error is null) note = "";
+    }
+
+    private async Task Delete()
+    {
+        try
+        {
+            await Session.Tasks.DeleteAsync(Session.Me, TaskId);
+            await Changed.InvokeAsync();
+            await Close.InvokeAsync();
+        }
+        catch (CrmException ex) { error = ex.Message; confirmDelete = false; }
+    }
+}

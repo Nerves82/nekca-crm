@@ -12,6 +12,11 @@
         <nav>
             <button class="@(Session.Screen == Screen.Calls ? "active" : "")" @onclick="() => Session.Show(Screen.Calls)">Calls</button>
             <button class="@(Session.Screen is Screen.Contacts or Screen.Contact or Screen.EditContact ? "active" : "")" @onclick="() => Session.Show(Screen.Contacts)">Contacts</button>
+            <button class="@(Session.Screen == Screen.Tasks ? "active" : "")" @onclick="() => Session.Show(Screen.Tasks)"
+                    title="@(Session.TasksDueForMe > 0 ? $"{Session.TasksDueForMe} of your tasks due today or overdue" : "The task board")">
+                Tasks
+                @if (Session.TasksDueForMe > 0) { <span class="nav-count">@Session.TasksDueForMe</span> }
+            </button>
             <button class="@(Session.Screen == Screen.FollowUps ? "active" : "")" @onclick="() => Session.Show(Screen.FollowUps)">My follow-ups</button>
             @if (Session.Me.IsAdmin)
             {
@@ -47,7 +52,7 @@
     <div class="banner dev">Development build: made-up test data only. Changes are not saved when the app closes.</div>
 }
 @if (Session.Ready) { <NeedsMeBanner @key="Session.Me.Id" /> }
-<main class="page @(Session.Screen == Screen.Calls ? "wide" : "")">
+<main class="page @(Session.Screen is Screen.Calls or Screen.Tasks ? "wide" : "")">
     @if (!Session.Ready)
     {
         <p class="note">Loading…</p>
@@ -62,6 +67,7 @@
             case Screen.Contact when Session.ContactId is { } id: <ContactPage @key="(id, Session.Me.Id)" ContactId="id" /> break;
             case Screen.EditContact: <ContactEditor @key="(Session.ContactId, Session.Me.Id)" ContactId="Session.ContactId" /> break;
             case Screen.FollowUps: <FollowUpsPage @key="Session.Me.Id" /> break;
+            case Screen.Tasks: <TasksPage @key="Session.Me.Id" /> break;
             case Screen.Contacts: <ContactsPage @key="Session.Me.Id" /> break;
             case Screen.Settings: <SettingsPage @key="Session.Me.Id" /> break;
             default: <CallBoardPage @key="Session.Me.Id" /> break;
@@ -124,9 +130,14 @@
     protected override async Task OnInitializedAsync()
     {
         Session.Changed += Refresh;
+        Session.TasksRead += Refresh;
         await Session.InitializeAsync();
     }
 
     private void Refresh() => InvokeAsync(StateHasChanged);
-    public void Dispose() => Session.Changed -= Refresh;
+    public void Dispose()
+    {
+        Session.Changed -= Refresh;
+        Session.TasksRead -= Refresh;
+    }
 }

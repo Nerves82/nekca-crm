@@ -197,3 +197,24 @@ Steve asked for a Settings tool to make contacts from the call log, possibly to 
 - PROD: the CRM still only uses the DEV database, so the tool can't make PROD contacts yet. Running it against the real
   phone log List would copy real caller names into DEV, which the hard rules forbid. Use it on DEV only with a test List.
   Historical PROD contacts need the CRM switched on for PROD first (Steve's decision).
+
+## Task board (Dec 2026)
+
+Steve, Dec 5: track pieces of work through a flow and status, like a Jira board. Decided: for every program; one set of
+lanes for everyone, filtered by program; everyone sees every task for now; subtasks yes; alerts in the app only for now
+(notifications later); follow-ups stay a separate thing.
+
+- A task (`Tasks/WorkTask`) has a title, details, program, any number of people (pill picker), due date, priority
+  (Normal / High / Urgent), subtasks (each can be ticked off and be someone's), notes, and an optional link to a contact
+  and the call it came from. Numbered from 1 ("#12").
+- Lanes: To do, In progress, Waiting on someone, Done (`TaskLane`). Cards drag between lanes like calls (board.js); Done
+  cards leave the board after 30 days but stay on their contact.
+- Every change writes a line in the task's history ("Moved to Done", "Assigned to Sam Placeholder"), so who did what is
+  always visible. Anyone can change a task; only whoever made it, or an admin, can delete it.
+- "My tasks" (the default) = assigned to me, or a subtask of mine that isn't done (matched by id or email). The header
+  shows how many of mine are due today or overdue, and a banner lists them on the other screens.
+- "Make a task" is in the "I want to..." menu on calls and contacts: the new task form opens filled in and linked. A
+  contact page lists its tasks.
+- Stored in the `tasks` schema of the call extras database (Schema/002_tasks.sql, `SqlTaskStore`), DEV only. An admin
+  presses "Set up the tables" in Settings > Call log source once to add them. Without a database, tasks are kept in
+  memory and the board says so.

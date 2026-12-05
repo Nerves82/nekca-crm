@@ -1,0 +1,108 @@
+@* "New task": only the title is needed; everything else can be added later from the task. Opened from the task board,
+   or from a call or contact ("I want to... > Make a task"), which fills in the link, program and title. *@
+@inject CrmSession Session
+
+<aside class="side-panel task-form" aria-label="New task">
+    <header><h2>New task</h2><button class="link" @onclick="() => Cancel.InvokeAsync()">Cancel</button></header>
+    <form @onsubmit="Save" @onsubmit:preventDefault="true">
+        @if (Draft.ContactId is not null || Draft.CallNumber is not null)
+        {
+            <p class="caller-found">Linked to @string.Join(" and ", new[] { Draft.ContactId is null ? null : Draft.ContactName is { Length: > 0 } c ? c : "a contact", Draft.CallNumber is { } n ? $"call #{n}" : null }.OfType<string>())</p>
+        }
+        <label>What needs doing?
+            <input @ref="titleBox" @bind="title" @bind:event="oninput" maxlength="@TaskRules.TitleMax" placeholder="e.g. Order coat drive flyers" />
+        </label>
+        <label>Details (optional)
+            <textarea rows="3" @bind="description" @bind:event="oninput" placeholder="Anything the next person needs to know"></textarea>
+        </label>
+        <label>Program
+            <select @bind="departmentId">
+                <option value="@Guid.Empty">No program</option>
+                @foreach (var g in Session.ActiveGroups) { <option value="@g.Id">@g.Name</option> }
+            </select>
+        </label>
+        <div class="field">
+            <span class="field-label">Assigned to</span>
+            <PeoplePicker @bind-Selected="assignees" DepartmentId="@(departmentId == Guid.Empty ? null : departmentId)" />
+        </div>
+        <div class="row two">
+            <label>Due date (optional)
+                <input type="date" @bind="due" />
+            </label>
+            <label>Priority
+                <select @bind="priority">
+                    @foreach (var p in Enum.GetValues<TaskPriority>()) { <option value="@p">@TaskRules.Text(p)</option> }
+                </select>
+            </label>
+        </div>
+        <div class="field">
+            <span class="field-label">Subtasks (optional): the steps, ticked off one by one</span>
+            @for (var i = 0; i < steps.Count; i++)
+            {
+                var at = i;
+                <div class="step-row">
+                    <input value="@steps[at]" @onchange="e => steps[at] = (string?)e.Value ?? string.Empty" maxlength="@TaskRules.TitleMax" aria-label="@($"Subtask {at + 1}")" />
+                    <button type="button" class="pill-x" title="Remove this step" aria-label="Remove this step" @onclick="() => steps.RemoveAt(at)">×</button>
+                </div>
+            }
+            <button type="button" class="link" @onclick="() => steps.Add(string.Empty)">+ Add a step</button>
+        </div>
+        @if (error is not null) { <p class="problem" role="alert">@error</p> }
+        <div class="row actions">
+            <button type="submit" class="primary" disabled="@saving">@(saving ? "Saving…" : "Make task")</button>
+            <button type="button" @onclick="() => Cancel.InvokeAsync()">Cancel</button>
+        </div>
+    </form>
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public TaskDraft Draft { get; set; } = default!;
+    [Parameter] public EventCallback<WorkTask> Saved { get; set; }
+    [Parameter] public EventCallback Cancel { get; set; }
+
+    private ElementReference titleBox;
+    private string title = "", description = "";
+    private Guid departmentId;
+    private IReadOnlyList<Guid> assignees = [];
+    private DateOnly? due;
+    private TaskPriority priority;
+    private List<string> steps = [];
+    private string? error;
+    private bool saving;
+
+    protected override void OnInitialized()
+    {
+        title = Draft.Title.Length > TaskRules.TitleMax ? Draft.Title[..TaskRules.TitleMax] : Draft.Title;
+        description = Draft.Description;
+        departmentId = Draft.DepartmentId;
+        assignees = Draft.Assignees.Select(Session.StaffIdOf).ToList();
+        due = Draft.Due;
+        priority = Draft.Priority;
+        steps = Draft.Subtasks.ToList();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) { try { await titleBox.FocusAsync(); } catch (InvalidOperationException) { } }
+    }
+
+    private async Task Save()
+    {
+        if (saving) return;
+        saving = true;
+        error = null;
+        try
+        {
+            var t = await Session.Tasks.CreateAsync(Session.Me, Draft with
+            {
+                Title = title, Description = description, DepartmentId = departmentId,
+                DepartmentName = Session.GroupName(departmentId),
+                Assignees = assignees.Select(id => Draft.Assignees.FirstOrDefault(p => Session.StaffIdOf(p) == id) ?? Session.Person(id)).ToList(),
+                Due = due, Priority = priority, Subtasks = steps,
+            });
+            await Saved.InvokeAsync(t);
+        }
+        catch (CrmException ex) { error = ex.Message; }
+        finally { saving = false; }
+    }
+}

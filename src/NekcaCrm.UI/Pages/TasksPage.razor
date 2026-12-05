@@ -1,0 +1,218 @@
+@* The task board (Steve, Dec 2026): work items moved through lanes like a Jira board. One set of lanes for everyone,
+   filtered by program; everyone sees every task for now. Cards drag between lanes like calls do (board.js). *@
+@implements IAsyncDisposable
+@inject CrmSession Session
+@inject IJSRuntime JS
+
+<div class="board-toolbar">
+    <button class="primary log-btn" accesskey="t" title="New task (Alt+T)" @onclick="() => NewTask()">+ New task</button>
+    <button class="chip @(Session.TaskFilter.Mine ? "on" : "")" @onclick="ToggleMine" title="Tasks assigned to you, or with a step for you">My tasks <span class="count">@mineCount</span></button>
+    <select class="chip-select" aria-label="Program" value="@Session.TaskFilter.DepartmentId" @onchange="SetProgram">
+        <option value="">All programs</option>
+        @foreach (var g in Session.ActiveGroups) { <option value="@g.Id">@g.Name</option> }
+    </select>
+    <select class="chip-select" aria-label="Assigned to" value="@Session.TaskFilter.AssigneeId" @onchange="SetPerson">
+        <option value="">Anyone</option>
+        @foreach (var s in Session.Staff.OrderBy(s => s.Name)) { <option value="@s.Id">@s.Name</option> }
+    </select>
+    <input class="board-search" type="search" placeholder="Search tasks, people or #number" value="@Session.TaskFilter.Search"
+           @oninput="SetSearch" aria-label="Search tasks" />
+</div>
+
+@if (loadProblem is not null)
+{
+    <div class="banner problem-banner" role="alert">@loadProblem <button class="link" @onclick="Reload">Try again</button></div>
+}
+else if (!Session.Tasks.Saved)
+{
+    <p class="source note">Tasks are kept only while the app is open: no database is set in Settings &gt; Call log source.</p>
+}
+@if (message is not null)
+{
+    <div class="toast">@message <button class="link" @onclick="() => message = null">Dismiss</button></div>
+}
+
+<div class="board task-board @(openId is not null || draft is not null ? "with-panel" : "")" style="--lanes: @TaskRules.Lanes.Count" @ref="boardEl">
+    @foreach (var lane in TaskRules.Lanes)
+    {
+        var cards = TaskRules.Order(shown.Where(t => t.Lane == lane)).ToList();
+        <section class="lane @(lane == TaskLane.Done ? "closed" : "")" aria-label="@TaskRules.Text(lane)" data-lane="@lane">
+            <header>
+                <span>@TaskRules.Text(lane)</span>
+                <span class="count">@cards.Count</span>
+            </header>
+            @foreach (var t in cards)
+            {
+                var due = TaskRules.DueState(t, Session.Today);
+                var steps = t.Subtasks.Count;
+                <article @key="t.Id" class="call-card task-card prio-@t.Priority.ToString().ToLowerInvariant() due-@due.ToString().ToLowerInvariant() @(openId == t.Id ? "open" : "")"
+                         tabindex="0" data-id="@t.Id" title="Drag to another lane, click for details, or double-click for the large view"
+                         @onclick="() => Open(t.Id)" @onkeydown="e => OnCardKey(e, t.Id)">
+                    <div class="top"><span class="task-title">@t.Title</span><span class="age">#@t.Number</span></div>
+                    <div class="meta">
+                        @if (t.DepartmentId != Guid.Empty) { <span class="dept @Session.DeptColor(t.DepartmentId)">@ProgramName(t)</span> }
+                        @if (t.Priority != TaskPriority.Normal) { <span class="prio-flag @t.Priority.ToString().ToLowerInvariant()">@TaskRules.Text(t.Priority)</span> }
+                        @if (t.Due is { } d && !t.IsDone) { <span class="due-flag @due.ToString().ToLowerInvariant()" title="@d.ToString("dddd MMM d")">@TaskRules.DueText(d, Session.Today)</span> }
+                        @if (steps > 0) { <span class="flag" title="Subtasks ticked off">☑ @t.Subtasks.Count(s => s.Done)/@steps</span> }
+                        @if (t.ContactName is { Length: > 0 } who) { <span class="flag" title="Linked contact">👤 @who</span> }
+                        @if (t.Notes.Count(n => !n.IsChange) is var notes and > 0) { <span class="flag">@notes note@(notes == 1 ? "" : "s")</span> }
+                    </div>
+                    <div class="assignees">
+                        @if (t.Assignees.Count == 0) { <span class="sub-inline">Nobody yet</span> }
+                        @foreach (var a in t.Assignees)
+                        {
+                            var me = TaskRules.Same(a, Session.Me);
+                            <span class="avatar @(me ? "me" : "")" title="@a.Name">@(me ? "Me" : CrmSession.ShortName(a))</span>
+                        }
+                    </div>
+                </article>
+            }
+            @if (cards.Count == 0)
+            {
+                <p class="empty">@(lane == TaskLane.Done ? $"Nothing done in the last {TaskRules.DoneDays} days." : "Nothing here.")</p>
+            }
+        </section>
+    }
+
+    @if (draft is not null)
+    {
+        <TaskForm @key="draft" Draft="draft" Saved="OnCreated" Cancel="() => draft = null" />
+    }
+    else if (openId is { } id)
+    {
+        <TaskPanel @key="id" TaskId="id" Initial="tasks.FirstOrDefault(t => t.Id == id)" Changed="Reload" Close="() => openId = null" />
+    }
+</div>
+
+@code {
+    private IReadOnlyList<WorkTask> tasks = [];
+    private List<WorkTask> shown = [];
+    private int mineCount;
+    private string? loadProblem, message;
+    private Guid? openId;
+    private TaskDraft? draft;
+    private ElementReference boardEl;
+    private IJSObjectReference? module;
+    private DotNetObjectReference<TasksPage>? self;
+    private Timer? refresher;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // opened from a banner, a contact ("Make a task") or a contact's task list
+        if (Session.NewTask is { } d) draft = d;
+        else if (Session.TaskId is { } t) openId = t;
+        Session.TaskOpened();
+        await Reload();
+        // others change tasks too: read them again every 30 seconds
+        refresher = new Timer(_ => InvokeAsync(async () =>
+        {
+            if (draft is not null) return;
+            await Reload();
+            StateHasChanged();
+        }), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/NekcaCrm.UI/board.js");
+            self = DotNetObjectReference.Create(this);
+            await module.InvokeVoidAsync("init", boardEl, self);
+        }
+        catch (JSDisconnectedException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (refresher is not null) await refresher.DisposeAsync();
+        try { if (module is not null) { await module.InvokeVoidAsync("dispose", boardEl); await module.DisposeAsync(); } }
+        catch (JSDisconnectedException) { }
+        self?.Dispose();
+    }
+
+    private async Task Reload()
+    {
+        try
+        {
+            tasks = WithPending(await Session.Tasks.GetBoardAsync(Session.Now.AddDays(-TaskRules.DoneDays)));
+            loadProblem = null;
+            await Session.CountTasksAsync();
+        }
+        catch (CrmException ex) { loadProblem = ex.Message; }
+        Filter();
+    }
+
+    private void Filter()
+    {
+        shown = tasks.Where(t => TaskRules.OnBoard(t, Session.Now) && TaskRules.Matches(t, Session.TaskFilter, Session.Me)).ToList();
+        mineCount = tasks.Count(t => !t.IsDone && TaskRules.IsMine(t, Session.Me));
+    }
+
+    /// <summary>The program's current name (it may have been renamed), else the name saved on the task.</summary>
+    private string ProgramName(WorkTask t) =>
+        Session.Groups.FirstOrDefault(g => g.Id == t.DepartmentId)?.Name ?? (t.DepartmentName.Length > 0 ? t.DepartmentName : "Program");
+
+    private void Change(TaskFilter f) { Session.TaskFilter = f; Filter(); }
+    private void ToggleMine() => Change(Session.TaskFilter with { Mine = !Session.TaskFilter.Mine });
+    private void SetProgram(ChangeEventArgs e) => Change(Session.TaskFilter with { DepartmentId = Guid.TryParse(e.Value as string, out var g) ? g : null });
+    private void SetPerson(ChangeEventArgs e) => Change(Session.TaskFilter with { AssigneeId = Guid.TryParse(e.Value as string, out var g) ? g : null });
+    private void SetSearch(ChangeEventArgs e) => Change(Session.TaskFilter with { Search = e.Value as string });
+
+    /// <summary>A new task starts in my program (the board's program filter, else my first department) and assigned to me.</summary>
+    private void NewTask()
+    {
+        var dept = Session.TaskFilter.DepartmentId ?? Session.Me.GroupIds.FirstOrDefault(g => Session.ActiveGroups.Any(x => x.Id == g));
+        draft = new TaskDraft { DepartmentId = dept, Assignees = [TaskRules.Person(Session.Me)] };
+        openId = null;
+    }
+
+    private async Task OnCreated(WorkTask t)
+    {
+        draft = null;
+        message = $"Task #{t.Number} \"{t.Title}\" made.";
+        if (!TaskRules.Matches(t, Session.TaskFilter, Session.Me))
+        {
+            // show the new card instead of hiding it behind a filter
+            Session.TaskFilter = new TaskFilter();
+            message += " Showing everyone's tasks so you can see it.";
+        }
+        openId = t.Id;
+        await Reload();
+    }
+
+    private void Open(Guid id) { openId = id; draft = null; }
+    private void OnCardKey(KeyboardEventArgs e, Guid id) { if (e.Key == "Enter") Open(id); }
+
+    [JSInvokable]
+    public Task OpenCardLarge(string taskId)
+    {
+        if (!Guid.TryParse(taskId, out var id)) return Task.CompletedTask;
+        return InvokeAsync(() => { Open(id); Session.TaskPanelExpanded = true; StateHasChanged(); });
+    }
+
+    /// <summary>Moves being saved: shown moved at once, and a refresh can't undo them.</summary>
+    private readonly Dictionary<Guid, TaskLane> pending = [];
+    private IReadOnlyList<WorkTask> WithPending(IReadOnlyList<WorkTask> list) => pending.Count == 0 ? list
+        : list.Select(t => pending.TryGetValue(t.Id, out var l) ? t with { Lane = l, DoneAt = l == TaskLane.Done ? Session.Now : null } : t).ToList();
+
+    /// <summary>Called from board.js when a card is dropped on another lane.</summary>
+    [JSInvokable]
+    public async Task DropCard(string taskId, string laneName)
+    {
+        if (!Guid.TryParse(taskId, out var id) || !Enum.TryParse<TaskLane>(laneName, out var lane)) return;
+        var t = tasks.FirstOrDefault(x => x.Id == id);
+        if (t is null || t.Lane == lane) return;
+        message = null;
+        pending[id] = lane;
+        tasks = WithPending(tasks);
+        Filter();
+        StateHasChanged();
+        try { await Session.Tasks.MoveAsync(Session.Me, id, lane); }
+        catch (CrmException ex) { message = $"Task #{t.Number} couldn't be moved: {ex.Message}"; }
+        finally { pending.Remove(id); }
+        await Reload();
+        StateHasChanged();
+    }
+}
