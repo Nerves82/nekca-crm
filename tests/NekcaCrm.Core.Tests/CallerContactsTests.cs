@@ -139,9 +139,27 @@ public class CallerContactsTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CallerContacts.PlanAsync(store, me, null, stop.Token));
     }
 
-    private sealed class SyncProgress(Action<string> report) : IProgress<string>
+    [Fact]
+    public async Task Progress_counts_every_caller_up_to_the_total()
     {
-        public void Report(string value) => report(value);
+        var (store, me, _, _) = await Make();
+        var seen = new List<CallerContactsProgress>();
+        var plan = await CallerContacts.PlanAsync(store, me, new SyncProgress(seen.Add), limit: 5);
+        Assert.Equal(0, seen[0].Total);   // reading the call log: no count yet
+        var checks = seen.Skip(1).ToList();
+        Assert.Equal(Enumerable.Range(0, 6), checks.Select(x => x.Done));
+        Assert.All(checks, x => Assert.Equal(5, x.Total));
+        Assert.Equal(100, checks[^1].Percent);
+
+        seen.Clear();
+        await CallerContacts.RunAsync(store, me, plan, new SyncProgress(seen.Add));
+        Assert.Equal(Enumerable.Range(0, plan.Callers.Count + 1), seen.Select(x => x.Done));
+        Assert.All(seen, x => Assert.Equal("Making contacts", x.Step));
+    }
+
+    private sealed class SyncProgress(Action<CallerContactsProgress> report) : IProgress<CallerContactsProgress>
+    {
+        public void Report(CallerContactsProgress value) => report(value);
     }
 
     [Fact]

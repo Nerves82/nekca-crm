@@ -461,3 +461,9 @@ ul.contact-tasks li .status { flex: none; }
 .choice-item:hover, .choice-item:focus-visible { background: var(--soft); }
 .choice-item .tick { width: 1em; color: var(--accent); font-weight: 700; }
 .task-status { align-items: center; margin-bottom: 12px; }
+.caller-contacts .cc-progress { display: flex; flex-direction: column; gap: .35rem; margin: .5rem 0; }
+.caller-contacts .cc-bar { height: .6rem; border-radius: 999px; background: var(--line, #ddd); overflow: hidden; }
+.caller-contacts .cc-bar > span { display: block; height: 100%; background: var(--accent, #1f5c3a); border-radius: inherit; transition: width .2s; }
+.caller-contacts .cc-bar.waiting > span { width: 30% !important; animation: cc-slide 1.2s ease-in-out infinite; }
+@keyframes cc-slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+.caller-contacts .cc-count { font-size: .9rem; }
