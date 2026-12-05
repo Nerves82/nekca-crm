@@ -73,6 +73,18 @@ public class CallExtrasDatabaseTests(TestDatabase db) : IClassFixture<TestDataba
     private static int NewItem() => Interlocked.Increment(ref nextItem);
 
     [SkippableFact]
+    public async Task A_call_is_linked_to_a_contact_and_unlinked()
+    {
+        var store = await Store();
+        var item = NewItem();
+        var contact = Guid.NewGuid();
+        var linked = await store.SetContactAsync(TestLog, item, 42, contact, "Robin Frontdesk");
+        Assert.Equal(contact, linked.ContactId);
+        Assert.Equal(contact, (await store.GetChangesAsync(TestLog, 0)).Changed.Single(x => x.ItemId == item).ContactId);
+        Assert.Null((await store.SetContactAsync(TestLog, item, 42, null, "Robin Frontdesk")).ContactId);
+    }
+
+    [SkippableFact]
     public async Task Tables_are_set_up_once_in_their_own_schema()
     {
         await Store();

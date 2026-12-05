@@ -1,4 +1,5 @@
 using NekcaCrm.Core.CallExtras;
+using NekcaCrm.Core.Contacts;
 using NekcaCrm.Core.Model;
 using NekcaCrm.Core.Rules;
 using NekcaCrm.Core.Storage;
@@ -16,8 +17,10 @@ namespace NekcaCrm.Core.Lists;
 /// either (tests), reminders go in the List's "Additional Follow Up" when that column can hold them.</param>
 /// <param name="extras">The call extras database (Azure SQL): later notes, the appointment and reminders go there, keyed
 /// by the phone log row, since the phone log's columns can't be changed.</param>
+/// <param name="contacts">The shared contacts table (same database): contacts are saved there instead of <paramref name="inner"/>,
+/// and a call's caller is the contact the call was linked to ("Save caller as contact"), not a phone number match.</param>
 public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSettings settings, TimeProvider clock, ICallListSettingsStore? prefs = null,
-    ICallExtrasStore? extras = null)
+    ICallExtrasStore? extras = null, IContactStore? contacts = null)
     : ICrmStore, ISignedInStore, IListStatuses
 {
     /// <summary>How old the copy of the List may be before the board fetches changes again.</summary>
@@ -44,6 +47,8 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
     /// <summary>Why the call extras database can't be used right now (null: fine, or there isn't one).</summary>
     public string? ExtrasProblem { get; private set; }
     public bool UsesExtras => extras is not null;
+    /// <summary>Contacts are in the shared contacts table, which never holds SSNs or dates of birth.</summary>
+    public bool ContactsHoldPrivateDetails => contacts is null && inner.ContactsHoldPrivateDetails;
     public string Source => $"Microsoft List: {settings.ListName}";
     public DateTimeOffset? LastSynced => lastSync == DateTimeOffset.MinValue ? null : lastSync;
     public bool Syncing { get; private set; }
@@ -175,8 +180,41 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
             extrasVersion = Math.Max(extrasVersion, changes.Version);
             extrasSync = Now;
             ExtrasProblem = null;
+            await SyncLinkedAsync();
         }
         catch (CrmException ex) { ExtrasProblem = ex.Message; }
+    }
+
+    // ---------- callers linked to saved contacts ----------
+
+    /// <summary>The contacts calls are linked to (by the call extras' ContactId), as last read from the contacts table.</summary>
+    private readonly Dictionary<Guid, Contact> linked = [];
+    private DateTimeOffset linkedSync = DateTimeOffset.MinValue;
+
+    /// <summary>Reads contacts newly linked to a call, and every <see cref="ChoicesRefreshAfter"/> all of them again (they're edited elsewhere too).</summary>
+    private async Task SyncLinkedAsync()
+    {
+        if (contacts is null) return;
+        var ids = extrasByCall.Values.Select(x => x.ContactId).OfType<Guid>().ToHashSet();
+        var all = Now - linkedSync >= ChoicesRefreshAfter;
+        var wanted = all ? ids : ids.Where(id => !linked.ContainsKey(id)).ToHashSet();
+        if (wanted.Count == 0) return;
+        var found = await contacts.GetManyAsync(wanted);
+        if (all)
+        {
+            foreach (var gone in linked.Keys.Where(id => !ids.Contains(id)).ToList()) linked.Remove(gone);
+            foreach (var missing in wanted.Where(id => found.All(c => c.Id != id))) linked.Remove(missing);
+            linkedSync = Now;
+        }
+        foreach (var c in found) Keep(c);
+    }
+
+    /// <summary>A contact read from the contacts table: kept for the calls linked to it, and in <c>inner</c> for its timeline and follow-ups.</summary>
+    private Contact Keep(Contact c)
+    {
+        if (contacts is not null || linked.ContainsKey(c.Id)) linked[c.Id] = c;
+        if (contacts is not null && inner is IContactCache cache) cache.Remember(c);
+        return c;
     }
 
     /// <summary>Saves to the call extras database and keeps the answer.</summary>
@@ -266,7 +304,8 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
         catch (CrmException) { return null; }
     }
 
-    private async Task<IReadOnlyList<Contact>> SavedContactsAsync(StaffMember me) => await inner.SearchContactsAsync(me, null);
+    /// <summary>Saved contacts to match callers to by phone number; none with the contacts table (calls are linked to their caller instead).</summary>
+    private async Task<IReadOnlyList<Contact>> SavedContactsAsync(StaffMember me) => contacts is null ? await inner.SearchContactsAsync(me, null) : [];
 
     /// <summary>Saved contacts by phone number (the first one with each number).</summary>
     private static Dictionary<string, Contact> ByPhone(IReadOnlyList<Contact> saved)
@@ -290,6 +329,8 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
             reads[item.Id] = (item, m, v);
         }
         v = WithExtras(m, v, item.Id);
+        if (extrasByCall.TryGetValue(item.Id, out var x) && x.ContactId is { } linkedId && linked.TryGetValue(linkedId, out var contact))
+            return new CallView(v.Call with { ContactId = contact.Id }, contact, true);
         var match = v.Caller.Phone is { } p ? saved.GetValueOrDefault(p) : null;
         return match is null ? v with { CallerSaved = false } : new CallView(v.Call with { ContactId = match.Id }, match, true);
     }
@@ -355,7 +396,8 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
         var digits = new string((phoneTyped ?? "").Where(char.IsAsciiDigit).ToArray());
         if (digits.Length == 11 && digits[0] == '1') digits = digits[1..];
         if (digits.Length < 3) return (IReadOnlyList<Contact>)[];
-        var saved = await inner.FindCallersAsync(me, phoneTyped ?? "");
+        var saved = contacts is null ? await inner.FindCallersAsync(me, phoneTyped ?? "")
+            : (await contacts.FindByPhoneAsync(digits)).Select(Keep).Where(c => Access.CanSee(me, c)).ToList();
         var fromList = (await ViewsAsync(me)).OrderByDescending(v => v.Call.ReceivedAt).Select(v => v.Caller)
             .Where(c => c.Phone is { } p && (digits.Length == 10 ? p == digits : p.Contains(digits, StringComparison.Ordinal)));
         IReadOnlyList<Contact> found = saved.Concat(fromList).DistinctBy(c => c.Phone ?? c.Id.ToString())
@@ -377,7 +419,7 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
         Contact? caller = null;
         if (entry.ContactId is { } id)
         {
-            caller = await inner.GetContactAsync(me, id)
+            caller = await FindContactAsync(me, id)
                 ?? (await ViewsAsync(me)).Select(v => v.Caller).FirstOrDefault(c => c.Id == id)
                 ?? throw new CrmException("That caller doesn't exist.");
         }
@@ -391,6 +433,13 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
         }
         items[created.Id] = created;
         loggedHere[created.Id] = Now;
+        if (extras is not null && caller is not null && (contacts is null || linked.ContainsKey(caller.Id)))
+        {
+            // a saved caller was chosen: link the new call to them (the List row has their name and number either way)
+            linked.TryAdd(caller.Id, caller);
+            try { await SaveExtrasAsync(x => x.SetContactAsync(PhoneLog, created.Id, m.Read(created).Call.Number, caller.Id, me.Name)); }
+            catch (CrmException) { /* ExtrasProblem says why; the call is saved, it just isn't linked */ }
+        }
         var view = View(m, created, await SavedContactsAsync(me));
         if (refused.Count > 0)
             throw new CrmException($"Call #{view.Call.Number} was saved, but the List didn't accept these columns, so they're empty: "
@@ -583,9 +632,55 @@ public sealed class ListCallStore(ICrmStore inner, IListClient list, CallListSet
 
     public Task<BoardSettings> GetBoardSettingsAsync() => inner.GetBoardSettingsAsync();
     public Task<BoardSettings> SaveBoardSettingsAsync(StaffMember me, BoardSettings s) => inner.SaveBoardSettingsAsync(me, s);
-    public Task<IReadOnlyList<Contact>> SearchContactsAsync(StaffMember me, string? query, Guid? contactGroupId = null) => inner.SearchContactsAsync(me, query, contactGroupId);
-    public Task<Contact?> GetContactAsync(StaffMember me, Guid id) => inner.GetContactAsync(me, id);
-    public Task<Contact> SaveContactAsync(StaffMember me, Contact contact) => inner.SaveContactAsync(me, contact);
+    // ---------- contacts: the shared contacts table when there is one ----------
+
+    public async Task<IReadOnlyList<Contact>> SearchContactsAsync(StaffMember me, string? query, Guid? contactGroupId = null)
+    {
+        if (contacts is null) return await inner.SearchContactsAsync(me, query, contactGroupId);
+        var found = (await contacts.SearchAsync(query)).Select(Keep).Where(c => Access.CanSee(me, c)).ToList();
+        if (contactGroupId is not { } g) return found;
+        var inGroup = new List<Contact>();
+        foreach (var c in found)
+            if ((await inner.GetContactGroupIdsAsync(me, c.Id)).Contains(g)) inGroup.Add(c);
+        return inGroup;
+    }
+
+    public Task<Contact?> GetContactAsync(StaffMember me, Guid id) => FindContactAsync(me, id);
+
+    private async Task<Contact?> FindContactAsync(StaffMember me, Guid id)
+    {
+        if (contacts is null) return await inner.GetContactAsync(me, id);
+        var c = (await contacts.GetManyAsync([id])).FirstOrDefault();
+        return c is not null && Access.CanSee(me, Keep(c)) ? c : null;
+    }
+
+    public async Task<Contact> SaveContactAsync(StaffMember me, Contact contact)
+    {
+        if (contacts is null) return await inner.SaveContactAsync(me, contact);
+        var c = ContactMatching.Shareable(contact);
+        var problems = ContactRules.Problems(c, DateOnly.FromDateTime(Now.DateTime));
+        if (problems.Count > 0) throw new CrmException(string.Join(" ", problems));
+        // front desk staff save callers for any program, so the programs (staff groups) aren't limited to their own here
+        return Keep(await contacts.SaveAsync(c, me.Name));
+    }
+
+    public async Task<IReadOnlyList<Contact>> FindPossibleMatchesAsync(StaffMember me, Contact draft) =>
+        contacts is null ? await inner.FindPossibleMatchesAsync(me, draft)
+            : (await contacts.FindPossibleMatchesAsync(draft)).Select(Keep).Where(c => Access.CanSee(me, c)).ToList();
+
+    public Task<CallView> LinkCallerAsync(StaffMember me, Guid callId, Guid? contactId) => Locked(async () =>
+    {
+        if (extras is null)
+            throw new CrmException("Linking a call to a contact needs the call extras database (Settings > Call log source).");
+        var (m, v, itemId) = await RequireAsync(me, callId);
+        if (contactId is { } id)
+        {
+            var c = await FindContactAsync(me, id) ?? throw new CrmException("That contact doesn't exist, or you can't see it.");
+            linked[c.Id] = c;
+        }
+        await SaveExtrasAsync(x => x.SetContactAsync(PhoneLog, itemId, v.Call.Number, contactId, me.Name));
+        return View(m, items[itemId], await SavedContactsAsync(me));
+    });
     public Task<IReadOnlyList<Activity>> GetTimelineAsync(StaffMember me, Guid contactId) => inner.GetTimelineAsync(me, contactId);
     public Task<Activity> LogActivityAsync(StaffMember me, Activity activity) => inner.LogActivityAsync(me, activity);
     public Task<IReadOnlyList<FollowUp>> GetFollowUpsAsync(StaffMember me, Guid contactId) => inner.GetFollowUpsAsync(me, contactId);

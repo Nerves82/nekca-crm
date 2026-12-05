@@ -128,6 +128,27 @@ applications can be linked later. Details: docs/call-list-trial.md. This replace
 Next: contacts in SQL, then "Start fuel application" on a call or contact (creates the contact if needed, a draft Fuel
 Intake client linked to it, prefilled, and opens Fuel Intake to it; the contact's timeline shows the application).
 
+## Contacts in the shared client table (Dec 5)
+
+Goal (Steve, Dec 4): one click from a call to a Fuel Intake application. Step 1 of 3.
+
+- **One contacts table with a kind** (Steve: yes): contacts are `crm.Client` rows, the same table Fuel Intake keeps its
+  clients in, with `Kind` (Client / Landlord / Vendor / Partner / Other), `Organization` and `crm.ClientStaffGroup`
+  (programs). Fuel Intake owns the `crm` schema; those columns are its script 004 (fuel-intake-app PR #85). The CRM only
+  reads and writes the rows.
+- Contacts go there when Settings > Call log source has a call extras database (same database). The CRM never reads or
+  writes SSNs, dates of birth or households: Fuel Intake asks for those on the application. Front desk sees every
+  contact's name, phone and address (Steve: yes). Saves are written to `crm.AuditLog` ("CRM Create/Save contact").
+  On DEV every contact the CRM makes is marked `IsTestData`.
+- **Save caller as contact** (call panel): first lists saved contacts with the same phone or last name ("likely the
+  same" when both match); "Link the call" picks one, or the caller is saved as a new contact. The link is
+  `calllog.CallExtra.ContactId`; the phone log row is untouched. A call logged in the app for a saved caller is linked
+  straight away. "Not this person" unlinks. Callers are no longer matched to contacts by phone number alone.
+- Timeline, follow-ups and contact groups are still kept in the app's memory for now.
+- If the database doesn't have Fuel Intake's update 4 yet, Settings > Test says so, and saving a contact explains it.
+- Next: step 2, Fuel Intake opens or starts a Crisis Fuel application for a client id, prefilled from `crm.Client`;
+  step 3, "Start fuel application" on a contact or call, and the application's status on the timeline.
+
 ## Local data
 
 - Settings and logs: `%LOCALAPPDATA%\NekcaCrm` (shared by all versions, outside the versioned folder NEKCA Apps

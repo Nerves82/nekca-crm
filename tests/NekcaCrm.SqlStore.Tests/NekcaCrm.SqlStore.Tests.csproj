@@ -21,6 +21,11 @@
     <ProjectReference Include="..\..\src\NekcaCrm.SqlStore\NekcaCrm.SqlStore.csproj" />
   </ItemGroup>
 
+  <!-- A copy of Fuel Intake's crm.* scripts (Fuel Intake owns that schema), so the contacts tests have its tables. -->
+  <ItemGroup>
+    <None Include="FuelIntakeSchema\*.sql" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>

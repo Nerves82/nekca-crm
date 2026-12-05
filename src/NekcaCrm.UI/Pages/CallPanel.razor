@@ -29,8 +29,20 @@
             @if (view.CallerSaved && Access.CanSee(Session.Me, view.Caller))
             {
                 <button class="link" @onclick="() => Session.Show(Screen.Contact, view.Caller.Id)">Open contact</button>
+                @if (CanLink)
+                {
+                    <button class="link quiet" title="This call isn't from this contact" @onclick="Unlink">Not this person</button>
+                }
+            }
+            else if (CanLink && !savingCaller)
+            {
+                <button class="link" @onclick="() => savingCaller = true">Save caller as contact</button>
             }
         </div>
+        @if (savingCaller && !view.CallerSaved)
+        {
+            <CallerSaver Call="view" Done="CallerSaved" />
+        }
         <p class="reason-big">@c.Reason</p>
         @if (c.Details is { Length: > 0 } d) { <p class="details">@d</p> }
         <dl>
@@ -279,6 +291,21 @@
     });
 
     private Task Move(CallStatus s) => Run(() => Session.Store.MoveCallAsync(Session.Me, CallId, s));
+
+    private bool savingCaller;
+    /// <summary>Calls can be linked to saved contacts (the call extras database keeps the link).</summary>
+    private bool CanLink => Session.Store is NekcaCrm.Core.Lists.ListCallStore { UsesExtras: true };
+
+    private async Task CallerSaved(CallView? linked)
+    {
+        savingCaller = false;
+        if (linked is null) return;
+        error = null;
+        await Load();
+        await Changed.InvokeAsync();
+    }
+
+    private Task Unlink() => Run(() => Session.Store.LinkCallerAsync(Session.Me, CallId, null));
 
     private string? saveState;
     private bool makingAppointment, settingReminder;

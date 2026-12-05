@@ -1,0 +1,121 @@
+@inject CrmSession Session
+@* "Save caller as contact" on a call: checks for someone already saved with the same phone or last name first, so
+   nobody is entered twice, then saves a new contact (or picks the existing one) and links the call to it. *@
+
+<div class="caller-saver card form">
+    <h3>Save caller as contact</h3>
+    @if (matches.Count > 0)
+    {
+        <div class="maybe-same">
+            <p><strong>Already saved?</strong> @(matches.Any(Likely) ? "Someone with the same phone number and last name is already a contact." : "These contacts have the same phone number or last name.")</p>
+            <ul class="plain">
+                @foreach (var m in matches)
+                {
+                    <li class="row">
+                        <span>
+                            <strong>@m.DisplayName</strong>@if (Likely(m)) {<span class="tag same">likely the same</span>}
+                            <span class="sub-inline">@m.Kind · @Phone.Format(m.Phone)@(m.Address.Town.Length > 0 ? $" · {m.Address.Town}" : "")</span>
+                        </span>
+                        <button disabled="@busy" @onclick="() => Link(m)">Link the call</button>
+                    </li>
+                }
+            </ul>
+        </div>
+    }
+    <label>Kind
+        <select @bind="kind">
+            @foreach (var k in Enum.GetValues<ContactKind>()) { <option value="@k">@k</option> }
+        </select>
+    </label>
+    <div class="row">
+        <label>First name <input @bind="first" @bind:after="FindMatches" /></label>
+        <label>Last name <input @bind="last" @bind:after="FindMatches" /></label>
+    </div>
+    @if (kind != ContactKind.Client || org.Length > 0)
+    {
+        <label>Organization <input @bind="org" @bind:after="FindMatches" placeholder="Company or agency" /></label>
+    }
+    <label>Phone <input @bind="phone" @bind:after="FindMatches" placeholder="(802) 555-0100" /></label>
+    <label>Street <input @bind="street" /></label>
+    <div class="row">
+        <label>Town <input @bind="town" /></label>
+        <label>State <input @bind="state" maxlength="2" /></label>
+        <label>ZIP <input @bind="zip" maxlength="10" /></label>
+    </div>
+    <label>Program
+        <select @bind="groupId">
+            <option value="@Guid.Empty">—</option>
+            @foreach (var g in Session.Groups.Where(g => !g.Retired || g.Id == groupId)) { <option value="@g.Id">@g.Name</option> }
+        </select>
+    </label>
+    @if (!Session.Store.ContactsHoldPrivateDetails)
+    {
+        <p class="note">Date of birth, SSN and household are asked for on the program's application (Fuel Intake), not here.</p>
+    }
+    @if (error is not null) { <p class="problem">@error</p> }
+    <div class="row">
+        <button class="primary" disabled="@busy" @onclick="SaveNew">@(matches.Any(Likely) && !confirmedNew ? "Save as a new contact anyway" : "Save contact")</button>
+        <button disabled="@busy" @onclick="() => Done.InvokeAsync(null)">Cancel</button>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public CallView Call { get; set; } = default!;
+    /// <summary>The call, linked to its caller; null when cancelled.</summary>
+    [Parameter] public EventCallback<CallView?> Done { get; set; }
+
+    private ContactKind kind = ContactKind.Client;
+    private string first = "", last = "", org = "", phone = "", street = "", town = "", state = "VT", zip = "";
+    private Guid groupId;
+    private IReadOnlyList<Contact> matches = [];
+    private bool busy, confirmedNew;
+    private string? error;
+    private readonly Guid newId = Guid.NewGuid();
+
+    protected override async Task OnInitializedAsync()
+    {
+        var c = Call.Caller;
+        (first, last, org) = (c.FirstName, c.LastName, c.Organization ?? "");
+        (phone, town) = (Phone.Format(c.Phone), c.Address.Town);
+        (street, zip) = (c.Address.Street, c.Address.Zip);
+        if (c.Address.State.Length > 0) state = c.Address.State;
+        groupId = Call.Call.DepartmentId;
+        await FindMatches();
+    }
+
+    private Contact Draft() => new()
+    {
+        Id = newId, Kind = kind, FirstName = first, LastName = last, Organization = org, Phone = phone,
+        Address = new Address(street.Trim(), town.Trim(), state.Trim().ToUpperInvariant(), zip.Trim()),
+        GroupIds = groupId == Guid.Empty ? new HashSet<Guid>() : new HashSet<Guid> { groupId },
+    };
+
+    private bool Likely(Contact m) => ContactMatching.LikelySame(Draft(), m);
+
+    private async Task FindMatches()
+    {
+        try { matches = await Session.Store.FindPossibleMatchesAsync(Session.Me, Draft()); }
+        catch (CrmException ex) { error = ex.Message; }
+    }
+
+    private async Task SaveNew()
+    {
+        if (matches.Any(Likely) && !confirmedNew) { confirmedNew = true; return; }
+        await Busy(async () =>
+        {
+            var saved = await Session.Store.SaveContactAsync(Session.Me, Draft());
+            return await Session.Store.LinkCallerAsync(Session.Me, Call.Call.Id, saved.Id);
+        });
+    }
+
+    private Task Link(Contact m) => Busy(() => Session.Store.LinkCallerAsync(Session.Me, Call.Call.Id, m.Id));
+
+    private async Task Busy(Func<Task<CallView>> work)
+    {
+        busy = true;
+        error = null;
+        try { await Done.InvokeAsync(await work()); }
+        catch (CrmException ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+}

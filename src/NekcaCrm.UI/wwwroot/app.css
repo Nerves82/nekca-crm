@@ -313,3 +313,15 @@ table.list tr.picked td { background: var(--soft); }
   .remind-flag { background: #3d3214; color: #f1d78a; }
   .remind-flag.due { background: #c58e00; color: #1e1a10; }
 }
+
+/* "Save caller as contact": possible duplicates first */
+.caller-saver { margin: 0 0 10px; }
+.caller-saver h3 { margin-top: 0; }
+.maybe-same { border: 1px solid var(--warn); border-radius: 8px; padding: 6px 10px; margin-bottom: 10px; background: var(--soft); }
+.maybe-same p { margin: 2px 0 6px; font-size: 13px; }
+.maybe-same li { display: flex; gap: 8px; }
+.tag.same { margin-left: 6px; font-size: 11px; border: 1px solid var(--warn); color: var(--warn); background: transparent; }
+button.link.quiet { color: var(--muted); font-size: 12px; margin-left: 8px; }
+.maybe-same li > span { min-width: 0; }
+.maybe-same .sub-inline { display: block; }
+.maybe-same li button { flex: 0 0 auto; align-self: center; }

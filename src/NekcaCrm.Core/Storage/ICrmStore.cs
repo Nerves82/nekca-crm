@@ -53,6 +53,16 @@ public interface ICrmStore
     Task<Contact?> GetContactAsync(StaffMember me, Guid id);
     /// <summary>Adds or updates; returns the stored copy.</summary>
     Task<Contact> SaveContactAsync(StaffMember me, Contact contact);
+    /// <summary>
+    /// Saved contacts that may be the same as <paramref name="draft"/> (same phone number or same last name), likely
+    /// ones first: asked before a caller is saved, so nobody is entered twice.
+    /// </summary>
+    Task<IReadOnlyList<Contact>> FindPossibleMatchesAsync(StaffMember me, Contact draft);
+    /// <summary>
+    /// False when contacts are kept in the shared contacts table, which never holds SSNs or dates of birth (Fuel Intake
+    /// keeps those): the contact screens then don't ask for them.
+    /// </summary>
+    bool ContactsHoldPrivateDetails => true;
 
     Task<IReadOnlyList<Activity>> GetTimelineAsync(StaffMember me, Guid contactId);
     Task<Activity> LogActivityAsync(StaffMember me, Activity activity);
@@ -119,8 +129,16 @@ public interface ICrmStore
     Task<CallView> SetAppointmentAsync(StaffMember me, Guid callId, Appointment? appointment);
     /// <summary>Sets, moves or (null) clears my own reminder on a call.</summary>
     Task<CallView> SetReminderAsync(StaffMember me, Guid callId, Reminder? reminder);
+    /// <summary>Links the call to a saved contact (its caller), or unlinks it (null).</summary>
+    Task<CallView> LinkCallerAsync(StaffMember me, Guid callId, Guid? contactId);
     /// <summary>The caller's calls, newest first.</summary>
     Task<IReadOnlyList<Call>> GetCallsForContactAsync(StaffMember me, Guid contactId);
+}
+
+/// <summary>A store that can hold a copy of a contact kept elsewhere, so the contact's timeline and follow-ups can be kept with it.</summary>
+public interface IContactCache
+{
+    void Remember(Contact contact);
 }
 
 /// <summary>Who is using the app. Desktop: chosen at start while there's no sign-in; later from Microsoft Entra.</summary>
