@@ -61,11 +61,16 @@ public static class ContactMatching
     public static bool Possible(Contact draft, Contact other) =>
         draft.Id != other.Id && (SamePhone(draft, other) || SameName(draft, other));
 
-    /// <summary>The possible matches, likely ones first, then by name.</summary>
+    /// <summary>The possible matches: likely ones first, then same phone, then same first name too, then by name.</summary>
     public static IReadOnlyList<Contact> Rank(Contact draft, IEnumerable<Contact> candidates, int max = 8) =>
         candidates.Where(c => Possible(draft, c))
             .OrderBy(c => LikelySame(draft, c) ? 0 : SamePhone(draft, c) ? 1 : 2)
+            .ThenBy(c => SameFirst(draft, c) ? 0 : 1)
             .ThenBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase).Take(max).ToList();
+
+    /// <summary>The typed first name starts theirs ("Sam" for Samantha); nothing typed counts as no.</summary>
+    private static bool SameFirst(Contact draft, Contact c) =>
+        draft.FirstName.Trim() is { Length: > 0 } f && c.FirstName.Trim().StartsWith(f, StringComparison.OrdinalIgnoreCase);
 
     public static bool SamePhone(Contact a, Contact b) => Phone.Normalize(a.Phone) is { } p && p == Phone.Normalize(b.Phone);
 
@@ -75,6 +80,18 @@ public static class ContactMatching
         if (la.Length > 0 || lb.Length > 0) return string.Equals(la, lb, StringComparison.OrdinalIgnoreCase);
         var (oa, ob) = ((a.Organization ?? "").Trim(), (b.Organization ?? "").Trim());
         return oa.Length > 0 && string.Equals(oa, ob, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The caller being typed into "Log a call", as a draft for the duplicate check (Steve, Dec 2026: a new call should
+    /// offer the contacts that already exist). Null until there's a whole phone number or a last name of 2+ letters.
+    /// </summary>
+    public static Contact? CallerDraft(string? phoneTyped, string? nameTyped)
+    {
+        var (first, last) = CallRules.SplitName(nameTyped ?? "");
+        var phone = Phone.Normalize(phoneTyped);
+        if (last.Trim().Length < 2 && phone is null) return null;
+        return new Contact { FirstName = first.Trim(), LastName = last.Trim(), Phone = phone };
     }
 
     /// <summary>What the shared table keeps of a contact: no SSN, no date of birth.</summary>

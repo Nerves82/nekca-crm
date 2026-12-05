@@ -210,4 +210,41 @@ public class SharedContactsTests
         Assert.False(store.HasProgramApplications);
         Assert.Empty(await store.GetApplicationsAsync(data.Staff[0], data.Contacts[0].Id));
     }
+
+    [Fact]
+    public void A_new_calls_caller_becomes_a_draft_once_there_is_enough_to_look_for()
+    {
+        Assert.Null(ContactMatching.CallerDraft("802 555", "C"));
+        var byName = ContactMatching.CallerDraft("", " Casey  Testcaller ")!;
+        Assert.Equal(("Casey", "Testcaller", (string?)null), (byName.FirstName, byName.LastName, byName.Phone));
+        var byPhone = ContactMatching.CallerDraft("(802) 555-0188", "")!;
+        Assert.Equal("8025550188", byPhone.Phone);
+        Assert.Equal("Testcaller", ContactMatching.CallerDraft("", "Testcaller, Casey")!.LastName);
+    }
+
+    [Fact]
+    public async Task Logging_a_call_offers_contacts_that_already_exist_by_name_or_phone()
+    {
+        var s = await Make();
+        var fuel = s.Data.Groups.First(g => g.Name == "Fuel").Id;
+        var saved = await s.Store.SaveContactAsync(s.Me, Fake("Casey", "Testcaller", "8025550188", fuel));
+        // a different number, same last name: still offered
+        var found = await s.Store.FindPossibleMatchesAsync(s.Me, ContactMatching.CallerDraft("802-555-0177", "Casey Testcaller")!);
+        Assert.Equal(saved.Id, Assert.Single(found).Id);
+        // same number, name not typed yet: offered and it's the same person once the name matches
+        Assert.Equal(saved.Id, Assert.Single(await s.Store.FindPossibleMatchesAsync(s.Me, ContactMatching.CallerDraft("8025550188", "")!)).Id);
+        Assert.True(ContactMatching.LikelySame(ContactMatching.CallerDraft("8025550188", "casey testcaller")!, saved));
+        // with several of the same last name, the one whose first name was typed comes first
+        var other = await s.Store.SaveContactAsync(s.Me, Fake("Alex", "Testcaller", "8025550166", fuel));
+        Assert.Equal([saved.Id, other.Id], (await s.Store.FindPossibleMatchesAsync(s.Me, ContactMatching.CallerDraft("", "Cas Testcaller")!)).Select(c => c.Id));
+        Assert.Equal([other.Id, saved.Id], (await s.Store.FindPossibleMatchesAsync(s.Me, ContactMatching.CallerDraft("", "Al Testcaller")!)).Select(c => c.Id));
+        // using it links the call
+        var v = await s.Store.LogCallAsync(s.Me, new CallEntry
+        {
+            ContactId = saved.Id, Phone = "802-555-0177", CallerName = "Casey Testcaller", DepartmentId = fuel,
+            Reason = "Fuel application", StatusLabel = "Attention Needed",
+        });
+        Assert.True(v.CallerSaved);
+        Assert.Equal(saved.Id, v.Caller.Id);
+    }
 }
