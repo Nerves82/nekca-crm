@@ -440,3 +440,7 @@ button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
 .event.change { border-left-style: dashed; font-size: 13px; color: var(--muted); }
 ul.contact-tasks li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 ul.contact-tasks li .status { flex: none; }
+.row.two > .prio-field { margin-bottom: 0; }
+.prio-field .segmented { margin: 4px 0 0; }
+.prio-field .segmented button { border-left-width: 1px; }
+.step-who { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }

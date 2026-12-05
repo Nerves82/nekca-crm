@@ -66,7 +66,7 @@
     <section class="card form">
         <h2>Call extras database</h2>
         <p class="note">
-            Where the app keeps the appointment and reminders (shared, so they follow you to any computer); the phone log
+            Where the app keeps the task board, and the appointment and reminders on calls (shared, so they follow you to any computer); the phone log
             has no columns for them. Follow-up notes stay in the phone log's "Follow Up Note", newest first. The phone log
             stays the record of the call; these are linked to its rows. It's NEKCA's Azure SQL database (the DEV one for now, the same as Fuel
             Intake's), and each person signs in with their own Microsoft account, so everyone using the call log needs
@@ -85,7 +85,7 @@
                 @if (Session.Me.IsAdmin)
                 {
                     <button @onclick="() => CheckDatabase(setUp: true)" disabled="@(checkingDb || !DbFilled)"
-                            title="Creates or upgrades the call extras tables (needs permission to change the database)">@(settingUp ? "Setting up…" : "Set up the tables")</button>
+                            title="Creates or upgrades the call extras and task board tables (needs permission to change the database)">@(settingUp ? "Setting up…" : "Set up the tables")</button>
                 }
             }
             <button class="primary" @onclick="Save">Save</button>

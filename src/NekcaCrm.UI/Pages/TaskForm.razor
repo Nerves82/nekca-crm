@@ -15,12 +15,10 @@
         <label>Details (optional)
             <textarea rows="3" @bind="description" @bind:event="oninput" placeholder="Anything the next person needs to know"></textarea>
         </label>
-        <label>Program
-            <select @bind="departmentId">
-                <option value="@Guid.Empty">No program</option>
-                @foreach (var g in Session.ActiveGroups) { <option value="@g.Id">@g.Name</option> }
-            </select>
-        </label>
+        <div class="field">
+            <span class="field-label">Program</span>
+            <ProgramPicker @bind-Value="departmentId" />
+        </div>
         <div class="field">
             <span class="field-label">Assigned to</span>
             <PeoplePicker @bind-Selected="assignees" DepartmentId="@(departmentId == Guid.Empty ? null : departmentId)" />
@@ -29,11 +27,15 @@
             <label>Due date (optional)
                 <input type="date" @bind="due" />
             </label>
-            <label>Priority
-                <select @bind="priority">
-                    @foreach (var p in Enum.GetValues<TaskPriority>()) { <option value="@p">@TaskRules.Text(p)</option> }
-                </select>
-            </label>
+            <div class="field prio-field"><span class="field-label">Priority</span>
+                <div class="segmented compact" role="radiogroup" aria-label="Priority">
+                    @foreach (var p in Enum.GetValues<TaskPriority>())
+                    {
+                        var choice = p;
+                        <button type="button" role="radio" aria-checked="@(priority == choice)" class="@(priority == choice ? "on" : "")" @onclick="() => SetPriority(choice)">@TaskRules.Text(choice)</button>
+                    }
+                </div>
+            </div>
         </div>
         <div class="field">
             <span class="field-label">Subtasks (optional): the steps, ticked off one by one</span>
@@ -85,6 +87,8 @@
     {
         if (firstRender) { try { await titleBox.FocusAsync(); } catch (InvalidOperationException) { } }
     }
+
+    private void SetPriority(TaskPriority p) => priority = p;
 
     private async Task Save()
     {

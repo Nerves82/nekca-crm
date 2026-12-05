@@ -37,13 +37,10 @@
             <label>Details
                 <textarea rows="3" @bind="description" @bind:after="SaveDetails" placeholder="Anything the next person needs to know"></textarea>
             </label>
-            <label>Program
-                <select @bind="departmentId" @bind:after="SaveDetails">
-                    <option value="@Guid.Empty">No program</option>
-                    @foreach (var g in Session.Groups.Where(g => !g.Retired || g.Id == t.DepartmentId)) { <option value="@g.Id">@g.Name</option> }
-                    @if (t.DepartmentId != Guid.Empty && Session.Groups.All(g => g.Id != t.DepartmentId)) { <option value="@t.DepartmentId">@t.DepartmentName</option> }
-                </select>
-            </label>
+            <div class="field">
+                <span class="field-label">Program</span>
+                <ProgramPicker @bind-Value="departmentId" @bind-Value:after="SaveDetails" SavedName="@t.DepartmentName" />
+            </div>
             <div class="field">
                 <span class="field-label">Assigned to</span>
                 <PeoplePicker @bind-Selected="assignees" @bind-Selected:after="SaveDetails" DepartmentId="@(departmentId == Guid.Empty ? null : departmentId)" />
@@ -52,11 +49,15 @@
                 <label>Due date
                     <input type="date" @bind="due" @bind:after="SaveDetails" />
                 </label>
-                <label>Priority
-                    <select @bind="priority" @bind:after="SaveDetails">
-                        @foreach (var p in Enum.GetValues<TaskPriority>()) { <option value="@p">@TaskRules.Text(p)</option> }
-                    </select>
-                </label>
+                <div class="field prio-field"><span class="field-label">Priority</span>
+                    <div class="segmented compact" role="radiogroup" aria-label="Priority">
+                        @foreach (var p in Enum.GetValues<TaskPriority>())
+                        {
+                            var choice = p;
+                            <button type="button" role="radio" aria-checked="@(priority == choice)" class="@(priority == choice ? "on" : "")" @onclick="() => SetPriority(choice)">@TaskRules.Text(choice)</button>
+                        }
+                    </div>
+                </div>
             </div>
             <p class="save-state @(saveState == "Saved" ? "ok" : "")" aria-live="polite">@(saveState ?? "Changes here save as you make them.")</p>
 
@@ -103,12 +104,12 @@
             </ul>
             <form class="step-add" @onsubmit="AddStep" @onsubmit:preventDefault="true">
                 <input @bind="newStep" @bind:event="oninput" maxlength="@TaskRules.TitleMax" placeholder="Add a step, e.g. Get the printer quote" aria-label="New subtask" />
-                <select @bind="newStepWho" aria-label="Whose step">
-                    <option value="@Guid.Empty">Anyone</option>
-                    @foreach (var s in Session.Staff.OrderBy(s => s.Name)) { <option value="@s.Id">@s.Name</option> }
-                </select>
                 <button type="submit" disabled="@string.IsNullOrWhiteSpace(newStep)">Add</button>
             </form>
+            <div class="step-who">
+                <span class="sub-inline">Whose step (optional):</span>
+                <PeoplePicker @bind-Selected="newStepWho" Max="1" />
+            </div>
 
             <h3>Notes and history</h3>
             <textarea rows="2" @bind="note" @bind:event="oninput" placeholder="Add a note, e.g. Printer says Friday" aria-label="Note"></textarea>
@@ -139,7 +140,8 @@
     private bool loading = true, confirmDelete;
     private string? error, saveState;
     private string title = "", description = "", note = "", newStep = "";
-    private Guid departmentId, newStepWho;
+    private Guid departmentId;
+    private IReadOnlyList<Guid> newStepWho = [];
     private IReadOnlyList<Guid> assignees = [];
     private DateOnly? due;
     private TaskPriority priority;
@@ -196,6 +198,13 @@
         catch (CrmException ex) { error = ex.Message; }
     }
 
+    private Task SetPriority(TaskPriority p)
+    {
+        if (p == priority) return Task.CompletedTask;
+        priority = p;
+        return SaveDetails();
+    }
+
     private Task Move(TaskLane lane) => Run(() => Session.Tasks.MoveAsync(Session.Me, TaskId, lane));
 
     private async Task SaveDetails()
@@ -217,7 +226,7 @@
     private async Task AddStep()
     {
         if (string.IsNullOrWhiteSpace(newStep)) return;
-        var who = newStepWho == Guid.Empty ? null : Session.Person(newStepWho);
+        var who = newStepWho.Count == 0 ? null : Session.Person(newStepWho[0]);
         await Run(() => Session.Tasks.AddSubtaskAsync(Session.Me, TaskId, newStep, who));
         if (error is null) newStep = "";
     }

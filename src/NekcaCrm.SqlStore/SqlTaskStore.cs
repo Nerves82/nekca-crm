@@ -224,7 +224,7 @@ public sealed class SqlTaskStore(string connectionString, TimeProvider? clock = 
         catch (SqlException ex) { throw new CrmException(SqlConnections.Explain(ex)); }
     }
 
-    public const string TablesMissing = "The task board's tables aren't in this database yet. An admin can press \"Set up the tables\" in Settings > Call log source.";
+    public const string TablesMissing = "The task board's tables aren't in this database yet. An admin can press \"Set up the tables\" in Settings, in the \"Call extras database\" box.";
 
     private static string Cut(string? s, int max) => (s ?? "").Trim() is var t && t.Length > max ? t[..max] : t;
 }

@@ -25,7 +25,17 @@
 }
 else if (!Session.Tasks.Saved)
 {
-    <p class="source note">Tasks are kept only while the app is open: no database is set in Settings &gt; Call log source.</p>
+    <p class="source note">
+        Tasks aren't being saved on this computer yet (they're gone when the app closes).
+        @if (Session.Me.IsAdmin)
+        {
+            <text>To save them: Settings, the "Call extras database" box: fill in the server and database, press "Set up the tables", then Save and restart NEKCA CRM.</text>
+        }
+        else
+        {
+            <text>An admin can set up the database in Settings.</text>
+        }
+    </p>
 }
 @if (message is not null)
 {

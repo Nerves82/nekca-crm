@@ -1,0 +1,28 @@
+@* A task's program: the standard pill picker, one pick ("+ Choose program" opens a searchable list, a new pick replaces the old one; × takes it off).
+   Used instead of a dropdown, which in the Windows app could pick whatever was under the mouse when it opened. *@
+@inject CrmSession Session
+
+<PillPicker Selected="Selected" SelectedChanged="Changed" Options="Choices()" Name="Session.GroupName"
+            AddLabel="@(Value == Guid.Empty ? "Choose program" : "Change")" Placeholder="Type a program…" EmptyText="No program" />
+
+@code {
+    [Parameter] public Guid Value { get; set; }
+    [Parameter] public EventCallback<Guid> ValueChanged { get; set; }
+    /// <summary>The name to show for a program that isn't in today's list any more.</summary>
+    [Parameter] public string? SavedName { get; set; }
+
+    private IReadOnlyList<Guid> Selected => Value == Guid.Empty ? [] : [Value];
+
+    private Task Changed(IReadOnlyList<Guid> ids) => ValueChanged.InvokeAsync(ids.Count > 0 ? ids[^1] : Guid.Empty);
+
+    /// <summary>My programs first, then every program.</summary>
+    private List<PillOption> Choices()
+    {
+        var list = Session.ActiveGroups.Where(g => Session.Me.GroupIds.Contains(g.Id)).OrderBy(g => g.Name)
+            .Select(g => new PillOption(g.Id, g.Name, "My programs")).ToList();
+        list.AddRange(Session.ActiveGroups.OrderBy(g => g.Name).Select(g => new PillOption(g.Id, g.Name, "All programs")));
+        if (Value != Guid.Empty && Session.Groups.All(g => g.Id != Value))
+            list.Add(new PillOption(Value, SavedName ?? "Program", null, Locked: true));
+        return list;
+    }
+}

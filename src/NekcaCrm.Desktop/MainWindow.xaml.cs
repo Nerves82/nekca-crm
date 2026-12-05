@@ -90,12 +90,13 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// The task board: in the same Azure SQL database (tasks schema) when one is set; otherwise kept in memory, with
+    /// The task board: in the Azure SQL database set in Settings (tasks schema) when there is one; otherwise kept in memory, with
     /// made-up tasks when the rest of the app is made up too.
     /// </summary>
     private static Core.Tasks.ITaskStore Tasks(bool useList, CallListSettings settings, FakeCrmData data)
     {
-        if (useList && settings.UseExtras)
+        // the database in Settings > "Call extras database", whether or not the call log is on the List
+        if (!string.IsNullOrWhiteSpace(settings.ExtrasServer) && !string.IsNullOrWhiteSpace(settings.ExtrasDatabase))
         {
             try { return new SqlTaskStore(SqlDatabase.ConnectionString(settings.ExtrasServer, settings.ExtrasDatabase)); }
             catch (CrmException ex) { StartupLog.Write("Task board database not used: " + ex.Message); }
