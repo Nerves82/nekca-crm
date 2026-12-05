@@ -99,6 +99,52 @@ public class CallerContactsTests
     }
 
     [Fact]
+    public async Task A_limit_takes_the_newest_callers_and_the_next_run_carries_on()
+    {
+        var (store, me, contacts, _) = await Make();
+        var all = await CallerContacts.PlanAsync(store, me);
+        Assert.Equal(0, all.CallersLeft);
+        Assert.True(all.Callers.Count > 5);
+
+        var first = await CallerContacts.PlanAsync(store, me, limit: 2);
+        Assert.Equal(2, first.Callers.Count);
+        Assert.Equal(all.Callers.Count - 2, first.CallersLeft);
+        var newest = all.Callers.OrderByDescending(c => c.CallIds.Max(id => store.GetCallAsync(me, id).Result!.Call.ReceivedAt)).Take(2)
+            .Select(c => c.Draft.DisplayName).Order();
+        Assert.Equal(newest, first.Callers.Select(c => c.Draft.DisplayName).Order());
+        await CallerContacts.RunAsync(store, me, first);
+
+        var next = await CallerContacts.PlanAsync(store, me, limit: 2);
+        Assert.Equal(all.Callers.Count - 4, next.CallersLeft);
+        Assert.Empty(next.Callers.Select(c => c.Draft.DisplayName).Intersect(first.Callers.Select(c => c.Draft.DisplayName)));
+
+        // keep going until done: the same total as one run without a limit
+        var plan = next;
+        while (plan.Callers.Count > 0) { await CallerContacts.RunAsync(store, me, plan); plan = await CallerContacts.PlanAsync(store, me, limit: 2); }
+        Assert.Equal(0, plan.CallersLeft);
+        Assert.Equal(all.NewContacts, (await contacts.SearchAsync(null, 10_000)).Count);
+    }
+
+    [Fact]
+    public async Task Cancel_stops_a_run_part_way_and_says_so()
+    {
+        var (store, me, contacts, _) = await Make();
+        var plan = await CallerContacts.PlanAsync(store, me);
+        using var stop = new CancellationTokenSource();
+        var steps = 0;
+        var report = await CallerContacts.RunAsync(store, me, plan, new SyncProgress(_ => { if (++steps == 3) stop.Cancel(); }), stop.Token);
+        Assert.True(report.Stopped);
+        Assert.True(report.ContactsMade <= 3);
+        Assert.Equal(report.ContactsMade, (await contacts.SearchAsync(null, 10_000)).Count);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CallerContacts.PlanAsync(store, me, null, stop.Token));
+    }
+
+    private sealed class SyncProgress(Action<string> report) : IProgress<string>
+    {
+        public void Report(string value) => report(value);
+    }
+
+    [Fact]
     public async Task Only_admins()
     {
         var (store, me, _, _) = await Make();

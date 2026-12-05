@@ -382,3 +382,6 @@ a.iwant-item:hover, a.iwant-item:focus-visible { background: var(--soft); }
   padding: 0; border-radius: 50%; font-size: 15px; line-height: 1; flex-shrink: 0; cursor: pointer; }
 .app-header button.theme-toggle:hover { background: var(--soft); }
 
+
+/* Settings > Make contacts from past callers */
+.caller-contacts input.short { width: 8rem; display: block; }
