@@ -329,7 +329,8 @@ ul.applications li { display: block; }
 .pill .pill-x:hover { color: var(--bad); }
 .pill-add { border: 1px dashed var(--line); background: transparent; border-radius: 999px; padding: 3px 12px; font-size: 14px; cursor: pointer; color: var(--fg); }
 .pill-add:hover { background: var(--soft); }
-.pill-popover { flex: 1 1 100%; box-sizing: border-box; max-width: 420px; margin-top: 2px; background: var(--card, #fff); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.15); padding: 8px; }
+.pill-picker.open::after { content: ""; flex: 0 0 100%; order: 3; }
+.pill-popover { order: 4; flex: 0 0 100%; box-sizing: border-box; max-width: 420px; margin-top: 2px; background: var(--card, #fff); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.15); padding: 8px; }
 .pill-popover input { width: 100%; margin-bottom: 6px; }
 .pill-list { max-height: 260px; overflow-y: auto; }
 .pill-list .group-title { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 8px 4px 2px; }

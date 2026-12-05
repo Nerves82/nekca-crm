@@ -2,7 +2,7 @@
    searchable list, and clicking an item adds it as a pill. Enter picks the first match; Escape closes the list.
    Optionally offers to make a new item from what's typed (OnCreate). *@
 
-<div class="pill-picker">
+<div class="pill-picker @(open ? "open" : "")">
     @foreach (var id in Selected)
     {
         var name = NameOf(id);
