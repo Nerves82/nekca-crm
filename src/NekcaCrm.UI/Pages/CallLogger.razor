@@ -41,9 +41,27 @@
                 </ul>
             }
             <div class="row">
-                <label>Caller's name <input @bind="name" placeholder="First Last" autocomplete="off" /></label>
+                <label>Caller's name <input @bind="name" @bind:event="oninput" @bind:after="LookForContacts" placeholder="First Last" autocomplete="off" /></label>
                 <label>Town <input @bind="town" autocomplete="off" /></label>
             </div>
+            @if (existing.Count > 0)
+            {
+                <div class="existing-contacts" role="region" aria-label="Contacts that may be this caller">
+                    <p><strong>Already a contact?</strong> Pick them to put this call on their contact.</p>
+                    <ul class="plain">
+                        @foreach (var m in existing)
+                        {
+                            var likely = typed is { } t && ContactMatching.LikelySame(t, m);
+                            <li class="row">
+                                <span class="who"><strong>@m.DisplayName</strong> <span class="sub-inline">@Phone.Format(m.Phone)@(m.Address.Town.Length > 0 ? $" · {m.Address.Town}" : "")</span>
+                                    @if (likely) { <span class="badge likely">Same name and phone</span> }</span>
+                                <button type="button" class="@(likely ? "primary" : "secondary")" @onclick="() => Pick(m)">Use this contact</button>
+                            </li>
+                        }
+                    </ul>
+                    <button type="button" class="link" @onclick="DismissExisting">None of these: new caller</button>
+                </div>
+            }
         }
         <label>Department
             <select @bind="departmentId">
@@ -126,6 +144,11 @@
     private DateTime receivedAt;
     private Contact? caller;
     private IReadOnlyList<Contact> matches = [];
+    /// <summary>Saved contacts that may be this caller (same phone or last name), offered while the name is typed.</summary>
+    private IReadOnlyList<Contact> existing = [];
+    private Contact? typed;
+    private bool existingDismissed;
+    private int lookup;
     private IReadOnlyList<Call> recent = [];
     private string? error;
     private bool focusPhone = true;
@@ -162,6 +185,9 @@
         receivedAt = Minute(Session.Now.DateTime);
         caller = null;
         matches = [];
+        existing = [];
+        typed = null;
+        existingDismissed = false;
         recent = [];
         error = null;
         focusPhone = true;
@@ -184,13 +210,45 @@
         // a full number that belongs to one caller picks them straight away
         if (Phone.Normalize(phone) is { } full && matches.Count(m => m.Phone == full) == 1)
             await Pick(matches.First(m => m.Phone == full));
+        else await LookForContacts();
+    }
+
+    /// <summary>
+    /// As the phone and name are typed: saved contacts with the same phone number or last name (the same check as "Save
+    /// caller as contact"), so the call can go on an existing contact instead of a new caller.
+    /// </summary>
+    private async Task LookForContacts()
+    {
+        var mine = ++lookup;
+        if (caller is not null || existingDismissed || ContactMatching.CallerDraft(phone, name) is not { } draft)
+        {
+            existing = [];
+            typed = null;
+            return;
+        }
+        await Task.Delay(350); // wait for a pause in typing
+        if (mine != lookup) return;
+        IReadOnlyList<Contact> found;
+        try { found = await Session.Store.FindPossibleMatchesAsync(Session.Me, draft); }
+        catch (CrmException) { found = []; } // a help only: the call can still be logged
+        if (mine != lookup) return;
+        typed = draft;
+        existing = found.Where(f => matches.All(m => m.Id != f.Id)).Take(5).ToList();
+    }
+
+    private void DismissExisting()
+    {
+        existingDismissed = true;
+        existing = [];
     }
 
     private async Task Pick(Contact c)
     {
         caller = c;
-        phone = Phone.Format(c.Phone);
+        // keep a different whole number they called from (it's logged with the call); otherwise show the contact's
+        if (Phone.Normalize(phone) is not { } typedPhone || typedPhone == c.Phone) phone = Phone.Format(c.Phone);
         matches = [];
+        existing = [];
         try { recent = await Session.Store.GetCallsForContactAsync(Session.Me, c.Id); }
         catch (CrmException) { recent = []; }
     }

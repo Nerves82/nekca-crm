@@ -338,3 +338,11 @@ ul.applications li { display: block; }
 .pill-option:hover, .pill-option:focus-visible { background: var(--soft); }
 .pill-option.new { color: var(--accent); font-weight: 600; }
 
+/* Log a call: saved contacts that may be this caller */
+.existing-contacts { border: 1px solid var(--accent); background: var(--soft); border-radius: 8px; padding: 8px 10px; margin: 6px 0; }
+.existing-contacts p { margin: 0 0 6px; }
+.existing-contacts li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }
+.existing-contacts .who { min-width: 0; }
+.existing-contacts .badge.likely { margin-left: 6px; font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--accent); color: #fff; white-space: nowrap; }
+.existing-contacts button { white-space: nowrap; }
+
