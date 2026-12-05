@@ -155,6 +155,11 @@ public class TaskTests
         Assert.False(TaskRules.Matches(t, new TaskFilter { DepartmentId = other }, Sam));
         Assert.False(TaskRules.Matches(t, new TaskFilter { Mine = true }, Sam));
         Assert.True(TaskRules.Matches(t, new TaskFilter { AssigneeId = Pat.Id }, Sam));
+        // "My departments": the task's program is one of mine
+        var fuelStaff = Sam with { GroupIds = new HashSet<Guid> { Fuel } };
+        Assert.True(TaskRules.Matches(t, new TaskFilter { MyDepartments = true }, fuelStaff));
+        Assert.False(TaskRules.Matches(t, new TaskFilter { MyDepartments = true }, Sam with { GroupIds = new HashSet<Guid> { other } }));
+        Assert.False(TaskRules.Matches(t with { DepartmentId = Guid.Empty }, new TaskFilter { MyDepartments = true }, fuelStaff));
     }
 
     [Fact]

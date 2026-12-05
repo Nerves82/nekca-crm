@@ -7,6 +7,14 @@
 <div class="board-toolbar">
     <button class="primary log-btn" accesskey="t" title="New task (Alt+T)" @onclick="() => NewTask()">+ New task</button>
     <button class="chip @(Session.TaskFilter.Mine ? "on" : "")" @onclick="ToggleMine" title="Tasks assigned to you, or with a step for you">My tasks <span class="count">@mineCount</span></button>
+    <span class="chip-group">
+        <button class="chip @(Session.TaskFilter.MyDepartments ? "on" : "")" @onclick="ToggleMyDepartments"
+                title="@(Session.Me.GroupIds.Count == 0 ? "Choose your departments first" : string.Join(", ", Session.Me.GroupIds.Select(Session.GroupName)))">My departments@(Session.Me.GroupIds.Count > 0 ? $" ({Session.Me.GroupIds.Count})" : "")</button>
+        @if (Session.CanChooseMyDepartments)
+        {
+            <button class="chip edit-mine" title="Choose your departments" aria-label="Choose your departments" @onclick="() => choosingMine = !choosingMine">✎</button>
+        }
+    </span>
     <select class="chip-select" aria-label="Program" value="@Session.TaskFilter.DepartmentId" @onchange="SetProgram">
         <option value="">All programs</option>
         @foreach (var g in Session.ActiveGroups) { <option value="@g.Id">@g.Name</option> }
@@ -19,6 +27,20 @@
            @oninput="SetSearch" aria-label="Search tasks" />
 </div>
 
+@if (choosingMine)
+{
+    <div class="choose-mine" role="group" aria-label="Your departments">
+        <span class="note">Which departments do you work in? (Saved on this computer, and used on the call board too.)</span>
+        <div class="dept-pills">
+            @foreach (var g in Session.ActiveGroups)
+            {
+                var on = Session.Me.GroupIds.Contains(g.Id);
+                <button type="button" class="dept @Session.DeptColor(g.Id) @(on ? "picked" : "")" aria-pressed="@on" @onclick="() => ToggleMyDept(g.Id)">@(on ? "✓ " : "")@g.Name</button>
+            }
+        </div>
+        <button class="primary" @onclick="DoneChoosing">Done</button>
+    </div>
+}
 @if (loadProblem is not null)
 {
     <div class="banner problem-banner" role="alert">@loadProblem <button class="link" @onclick="Reload">Try again</button></div>
@@ -165,6 +187,33 @@ else if (!Session.Tasks.Saved)
         Session.Groups.FirstOrDefault(g => g.Id == t.DepartmentId)?.Name ?? (t.DepartmentName.Length > 0 ? t.DepartmentName : "Program");
 
     private void Change(TaskFilter f) { Session.TaskFilter = f; Filter(); }
+    private bool choosingMine;
+
+    /// <summary>Like the call board: with no departments chosen yet (signed in on a List), ask instead of showing an empty board.</summary>
+    private void ToggleMyDepartments()
+    {
+        if (!Session.TaskFilter.MyDepartments && Session.Me.GroupIds.Count == 0 && Session.CanChooseMyDepartments)
+        {
+            choosingMine = true;
+            return;
+        }
+        Change(Session.TaskFilter with { MyDepartments = !Session.TaskFilter.MyDepartments });
+    }
+
+    private void ToggleMyDept(Guid id)
+    {
+        var set = Session.Me.GroupIds.ToHashSet();
+        if (!set.Remove(id)) set.Add(id);
+        Session.SetMyDepartments(set);
+        Filter();
+    }
+
+    private void DoneChoosing()
+    {
+        choosingMine = false;
+        Change(Session.TaskFilter with { MyDepartments = Session.Me.GroupIds.Count > 0 });
+    }
+
     private void ToggleMine() => Change(Session.TaskFilter with { Mine = !Session.TaskFilter.Mine });
     private void SetProgram(ChangeEventArgs e) => Change(Session.TaskFilter with { DepartmentId = Guid.TryParse(e.Value as string, out var g) ? g : null });
     private void SetPerson(ChangeEventArgs e) => Change(Session.TaskFilter with { AssigneeId = Guid.TryParse(e.Value as string, out var g) ? g : null });

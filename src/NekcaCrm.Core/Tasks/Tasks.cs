@@ -78,6 +78,8 @@ public sealed record TaskFilter
 {
     /// <summary>Assigned to me (the task, or one of its subtasks).</summary>
     public bool Mine { get; init; }
+    /// <summary>In one of my departments (programs), like "My departments" on the call board.</summary>
+    public bool MyDepartments { get; init; }
     public Guid? DepartmentId { get; init; }
     public Guid? AssigneeId { get; init; }
     public string? Search { get; init; }
