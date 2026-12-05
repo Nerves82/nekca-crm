@@ -1,0 +1,100 @@
+@* Settings > Make contacts from past callers: an admin tool. Dry run first (counts only, nothing changes), then make the
+   contacts and link their calls. Safe to run again: callers already saved are skipped. The phone log List is only read. *@
+@using NekcaCrm.Core.Contacts
+@inject CrmSession Session
+
+<section class="card form caller-contacts">
+    <h2>Make contacts from past callers</h2>
+    <p class="note">
+        Looks through every call in the call log and makes a contact for each caller who isn't one yet, then links their
+        calls to it. The same phone number and last name on several calls makes one contact. Callers who look like someone
+        already saved are linked to that contact instead. The call log itself isn't changed. Safe to run again.
+    </p>
+    @if (Session.Store is ISignedInStore { LoadingHistory: true })
+    {
+        <p class="note">Older calls are still loading. Wait for that to finish so every call is counted.</p>
+    }
+    <div class="row">
+        <button disabled="@busy" @onclick="DryRun">@(busy && report is null && plan is null ? "Counting…" : "Dry run (changes nothing)")</button>
+    </div>
+    @if (progress is not null && busy) { <p class="note">@progress</p> }
+    @if (problem is not null) { <p class="problem">@problem</p> }
+
+    @if (plan is { } p && report is null)
+    {
+        <ul class="check-list">
+            <li>@Count(p.Calls, "call") in the call log</li>
+            <li><strong>@Count(p.NewContacts, "new contact")</strong> would be made</li>
+            @if (p.ExistingContacts > 0) { <li>@Count(p.ExistingContacts, "caller") already saved: their calls get linked</li> }
+            <li><strong>@Count(p.CallsToLink, "call")</strong> would be linked to a contact</li>
+            @if (p.AlreadyOnAContact > 0) { <li class="info">@Count(p.AlreadyOnAContact, "call") already linked (skipped)</li> }
+            @if (p.NoName > 0) { <li class="info">@Count(p.NoName, "call") with no caller name (skipped)</li> }
+            @if (p.NoPhone > 0) { <li class="info">@Count(p.NoPhone, "call") with no phone number (skipped: no way to tell callers apart)</li> }
+            @if (p.NoDepartment > 0) { <li class="info">@Count(p.NoDepartment, "call") with no department (skipped)</li> }
+        </ul>
+        @if (p.Callers.Count > 0)
+        {
+            <details>
+                <summary>See who (first @Math.Min(p.Callers.Count, 50))</summary>
+                <ul class="plain caller-preview">
+                    @foreach (var c in p.Callers.Take(50))
+                    {
+                        <li>
+                            <strong>@c.Draft.DisplayName</strong>
+                            <span class="sub-inline">@Phone.Format(c.Draft.Phone) · @Count(c.CallIds.Count, "call")@(c.Existing is not null ? " · already saved" : "")</span>
+                        </li>
+                    }
+                </ul>
+            </details>
+            <label class="check"><input type="checkbox" @bind="sure" /> I checked the counts. Make @Count(p.NewContacts, "contact") and link @Count(p.CallsToLink, "call").</label>
+            <div class="row"><button class="primary" disabled="@(busy || !sure)" @onclick="Run">@(busy ? "Making contacts…" : "Make contacts")</button></div>
+        }
+        else
+        {
+            <p class="note">Nothing to do: every caller is already a contact.</p>
+        }
+    }
+
+    @if (report is { } r)
+    {
+        <ul class="check-list">
+            <li>Made @Count(r.ContactsMade, "contact")</li>
+            <li>Linked @Count(r.CallsLinked, "call")</li>
+            @foreach (var x in r.Problems) { <li class="bad">@x</li> }
+        </ul>
+        <p class="note">Run the dry run again any time; it only finds callers who still aren't contacts.</p>
+    }
+</section>
+
+@code {
+    private CallerContactsPlan? plan;
+    private CallerContactsReport? report;
+    private bool busy, sure;
+    private string? progress, problem;
+
+    private static string Count(int n, string what) => $"{n:N0} {what}{(n == 1 ? "" : "s")}";
+
+    private IProgress<string> Progress => new Progress<string>(s => { progress = s; InvokeAsync(StateHasChanged); });
+
+    private async Task DryRun()
+    {
+        busy = true; sure = false; plan = null; report = null; problem = null;
+        try { plan = await CallerContacts.PlanAsync(Session.Store, Session.Me, Progress); }
+        catch (CrmException ex) { problem = ex.Message; }
+        finally { busy = false; }
+    }
+
+    private async Task Run()
+    {
+        if (plan is null || !sure) return;
+        busy = true; problem = null;
+        try
+        {
+            report = await CallerContacts.RunAsync(Session.Store, Session.Me, plan, Progress);
+            plan = null; sure = false;
+            Session.Notify();
+        }
+        catch (CrmException ex) { problem = ex.Message; }
+        finally { busy = false; }
+    }
+}

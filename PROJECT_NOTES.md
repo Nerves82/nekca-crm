@@ -181,3 +181,16 @@ Goal (Steve, Dec 4): one click from a call to a Fuel Intake application. Step 1 
 - Choosing several things uses the "+" pill picker (`Controls/PillPicker`), the standard in both apps.
 - Light / dark: the header's ◐/☀/☾ button cycles follow Windows → light → dark, kept per computer (`theme.js`), same as
   Fuel Intake. Dark styles hang off `:root[data-theme="dark"]`, not the media query.
+
+## Make contacts from past callers (2026-12-05)
+Steve asked for a Settings tool to make contacts from the call log, possibly to build historical contacts in PROD.
+- Settings > "Make contacts from past callers" (admins only). Dry run first: counts only, nothing changes. Then a
+  "I checked the counts" box and "Make contacts". Core: `Contacts/CallerContacts.cs` (PlanAsync / RunAsync).
+- One contact per phone number + last name (organization name for companies). Names that look like a business
+  ("Co.", "Oil", "Fuel", "LLC"...) become Kind Other with the Organization set; one-word names become Other too.
+- Callers who are likely the same as a saved contact (ContactMatching.LikelySame) get their calls linked, no new contact.
+- Calls with no phone, no name or no department are skipped and counted. Calls already linked are skipped, so running
+  again makes nothing new. The phone log List is only read; the link lives in the call extras database.
+- PROD: the CRM still only uses the DEV database, so the tool can't make PROD contacts yet. Running it against the real
+  phone log List would copy real caller names into DEV, which the hard rules forbid. Use it on DEV only with a test List.
+  Historical PROD contacts need the CRM switched on for PROD first (Steve's decision).
