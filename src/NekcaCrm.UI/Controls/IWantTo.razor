@@ -14,7 +14,13 @@
                 <div class="group-title">@heading</div>
                 @foreach (var a in actions)
                 {
-                    if (a.Available)
+                    if (a.Available && a.InApp)
+                    {
+                        <button type="button" role="menuitem" class="iwant-item" title="@a.Hint" @onclick="() => Picked(a)">
+                            <span class="label">@a.Label</span><span class="hint">@a.Hint</span>
+                        </button>
+                    }
+                    else if (a.Available)
                     {
                         <a role="menuitem" class="iwant-item" href="@a.Href" title="@a.Hint" @onclick="() => Picked(a)">
                             <span class="label">@a.Label</span><span class="hint">@a.Hint</span>

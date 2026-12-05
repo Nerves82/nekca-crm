@@ -225,6 +225,6 @@ public class ConnectionTests
         Assert.Equal(1, SqlSchema.Scripts[0].Version);
         Assert.All(SqlSchema.Scripts, s => Assert.All(
             System.Text.RegularExpressions.Regex.Matches(s.Sql, @"CREATE (TABLE|INDEX \w+ ON) (?<name>[\w.]+)").Select(m => m.Groups["name"].Value),
-            name => Assert.StartsWith("calllog.", name)));
+            name => Assert.Matches(@"^(calllog|tasks)\.", name))); // the CRM's own schemas, never Fuel Intake's crm.*
     }
 }

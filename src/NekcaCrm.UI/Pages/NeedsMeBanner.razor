@@ -33,7 +33,30 @@
     </div>
 }
 
+@if (dueTasks.Count > 0 && Session.Screen != Screen.Tasks)
+{
+    var t = dueTasks[0];
+    <div class="needs-me tasks" role="status">
+        <span class="icon" aria-hidden="true">✓</span>
+        <span class="text">
+            <strong>@dueTasks.Count of your @(dueTasks.Count == 1 ? "tasks is" : "tasks are") due</strong>
+            <span class="sub-inline">· @t.Title (@TaskRules.DueText(t.Due!.Value, Session.Today))</span>
+        </span>
+        <button class="primary" @onclick="ShowTasks">Show @(dueTasks.Count == 1 ? "it" : "them")</button>
+    </div>
+}
+
 @code {
+    /// <summary>My open tasks that are overdue or due today (in-app only for now; notifications later).</summary>
+    private IReadOnlyList<WorkTask> dueTasks = [];
+
+    private void ShowTasks()
+    {
+        Session.TaskFilter = new TaskFilter { Mine = true };
+        if (dueTasks.Count == 1) Session.ShowTask(dueTasks[0].Id);
+        else Session.Show(Screen.Tasks);
+    }
+
     private int count, important;
     /// <summary>My reminders that have come due on open calls, soonest due first.</summary>
     private List<CallView> due = [];
@@ -44,6 +67,7 @@
     {
         Session.Changed += OnChanged;
         Session.CallsRead += OnChanged;
+        Session.TasksRead += OnChanged;
         await Count();
         // the board reads the List every 20 seconds; this rides on the same sync
         ticker = new Timer(_ => InvokeAsync(async () => { await Count(); StateHasChanged(); }), null, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(20));
@@ -64,6 +88,12 @@
                 .OrderBy(v => CallRules.MyReminder(v.Call, Session.Me)!.Due).ToList();
         }
         catch (CrmException) { /* the sync status and the board say what's wrong; keep the last count */ }
+        try
+        {
+            dueTasks = TaskRules.DueForMe(await Session.Tasks.GetBoardAsync(Session.Now.AddDays(-1)), Session.Me, Session.Today);
+            await Session.CountTasksAsync();
+        }
+        catch (CrmException) { /* the task board says what's wrong */ }
     }
 
     /// <summary>"just now", "12m ago", "3h ago", "yesterday", "on Mon", "on Nov 28".</summary>
@@ -91,6 +121,7 @@
     {
         Session.Changed -= OnChanged;
         Session.CallsRead -= OnChanged;
+        Session.TasksRead -= OnChanged;
         ticker?.Dispose();
     }
 }

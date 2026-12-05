@@ -24,6 +24,8 @@ public sealed record ActionContext(
 public sealed record OfferedAction(string Id, string Program, string Label, string Hint, string Href, string? NotNowWhy = null)
 {
     public bool Available => NotNowWhy is null;
+    /// <summary>Done inside the CRM (no link): the menu tells the screen it's on which action was picked.</summary>
+    public bool InApp => Href.Length == 0;
 }
 
 /// <summary>
@@ -45,6 +47,8 @@ public sealed record ProgramAction(string Id, string Program, Func<ActionContext
 public static class ProgramActions
 {
     public const string StartFuelApplication = "fuel.application";
+    /// <summary>Opens "New task" filled in from the call or contact, linked to it (the task board, Dec 2026).</summary>
+    public const string MakeTask = "task.new";
 
     public static IReadOnlyList<ProgramAction> All { get; } =
     [
@@ -59,6 +63,9 @@ public static class ProgramActions
                 open ? "Open their fuel application" : "Start a fuel application",
                 "Opens Fuel Intake with this client filled in", FuelIntakeLink.For(c.Contact.Id), why);
         }),
+        new(MakeTask, "Tasks", c => new OfferedAction(MakeTask, "Tasks", "Make a task",
+            c.Place == ActionPlace.Call ? "A card on the task board, linked to this call" : "A card on the task board, linked to this contact", "",
+            c.Place == ActionPlace.Contact && !c.ContactSaved ? "Save the contact first." : null)),
     ];
 
     /// <summary>

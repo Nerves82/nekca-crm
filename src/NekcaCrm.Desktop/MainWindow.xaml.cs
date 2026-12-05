@@ -40,6 +40,7 @@ public partial class MainWindow : Window
         ICrmStore store = useList ? new ListCallStore(own, lists.Connect(listSettings), listSettings, TimeProvider.System, lists, extras, contacts) : own;
         StartupLog.Write(useList ? "Call log: Microsoft List (trial)" : "Call log: the app's own data");
         services.AddSingleton(store);
+        services.AddSingleton(Tasks(useList, listSettings, data));
         services.AddSingleton<CrmSession>();
 
         Resources.Add("services", services.BuildServiceProvider());
@@ -86,6 +87,20 @@ public partial class MainWindow : Window
             StartupLog.Write("Call extras database not used: " + ex.Message);
             return (null, null);
         }
+    }
+
+    /// <summary>
+    /// The task board: in the same Azure SQL database (tasks schema) when one is set; otherwise kept in memory, with
+    /// made-up tasks when the rest of the app is made up too.
+    /// </summary>
+    private static Core.Tasks.ITaskStore Tasks(bool useList, CallListSettings settings, FakeCrmData data)
+    {
+        if (useList && settings.UseExtras)
+        {
+            try { return new SqlTaskStore(SqlDatabase.ConnectionString(settings.ExtrasServer, settings.ExtrasDatabase)); }
+            catch (CrmException ex) { StartupLog.Write("Task board database not used: " + ex.Message); }
+        }
+        return useList ? new Core.Tasks.InMemoryTaskStore() : FakeTasks.Store(data, DateTimeOffset.Now);
     }
 
     /// <summary>"0.1.12 (abc1234)" from the build; CI sets it.</summary>

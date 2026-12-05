@@ -56,6 +56,20 @@ else
                 <button class="link" @onclick="LoadApplications">Refresh</button>
             }
 
+            <h2>Tasks</h2>
+            @if (tasksError is not null) { <p class="problem">@tasksError</p> }
+            else if (tasks.Count == 0) { <p class="note">None yet. "I want to… → Make a task" puts a card on the task board linked to this contact.</p> }
+            <ul class="plain contact-tasks">
+                @foreach (var t in tasks)
+                {
+                    <li>
+                        <button class="link" @onclick="() => Session.ShowTask(t.Id)">#@t.Number @t.Title</button>
+                        <span class="status task-@t.Lane.ToString().ToLowerInvariant()">@TaskRules.Text(t.Lane)</span>
+                        <span class="sub-inline">@(t.Assignees.Count > 0 ? string.Join(", ", t.Assignees.Select(a => a.Name)) : "Nobody yet")@(t.Due is { } d && !t.IsDone ? " · " + TaskRules.DueText(d, Session.Today) : "")</span>
+                    </li>
+                }
+            </ul>
+
             <h2>Follow-ups</h2>
             @foreach (var f in followUps)
             {
@@ -152,7 +166,31 @@ else
         catch (CrmException ex) { applicationsError = ex.Message; }
     }
 
-    private Task ActionPicked(string id) => id == ProgramActions.StartFuelApplication ? Started() : Task.CompletedTask;
+    private Task ActionPicked(string id)
+    {
+        if (id == ProgramActions.MakeTask && contact is not null)
+        {
+            // a card on the task board, linked to this contact, in its first program
+            var dept = contact.GroupIds.FirstOrDefault(g => Session.Me.GroupIds.Contains(g));
+            if (dept == Guid.Empty) dept = contact.GroupIds.FirstOrDefault();
+            Session.StartTask(new TaskDraft
+            {
+                ContactId = contact.Id, ContactName = contact.DisplayName, DepartmentId = dept,
+                Assignees = [TaskRules.Person(Session.Me)],
+            });
+            return Task.CompletedTask;
+        }
+        return id == ProgramActions.StartFuelApplication ? Started() : Task.CompletedTask;
+    }
+
+    private IReadOnlyList<WorkTask> tasks = [];
+    private string? tasksError;
+
+    private async Task LoadTasks()
+    {
+        try { tasks = await Session.Tasks.GetForContactAsync(ContactId); tasksError = null; }
+        catch (CrmException ex) { tasksError = ex.Message; }
+    }
 
     /// <summary>Fuel Intake opens (it saves a new application at once); show it here when it has.</summary>
     private async Task Started()
@@ -192,6 +230,7 @@ else
     {
         timeline = await Session.Store.GetTimelineAsync(Session.Me, ContactId);
         followUps = await Session.Store.GetFollowUpsAsync(Session.Me, ContactId);
+        await LoadTasks();
         await LoadApplications();
     }
 

@@ -4,12 +4,15 @@ using NekcaCrm.Core.Rules;
 
 namespace NekcaCrm.UI.Services;
 
-public enum Screen { Calls, Contacts, Contact, EditContact, FollowUps, Settings }
+public enum Screen { Calls, Contacts, Contact, EditContact, FollowUps, Tasks, Settings }
 
 /// <summary>Which screen is showing and who is using the app. One per window.</summary>
-public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Core.Lists.ICallListSettingsStore? prefs = null)
+public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Core.Lists.ICallListSettingsStore? prefs = null,
+    NekcaCrm.Core.Tasks.ITaskStore? tasks = null)
 {
     public ICrmStore Store { get; } = store;
+    /// <summary>The task board's tasks: Azure SQL when Settings has a database, otherwise in memory (not saved).</summary>
+    public NekcaCrm.Core.Tasks.ITaskStore Tasks { get; } = tasks ?? new NekcaCrm.Core.Tasks.InMemoryTaskStore(clock);
     public TimeProvider Clock { get; } = clock;
     public Screen Screen { get; private set; } = Screen.Calls;
     public Guid? ContactId { get; private set; }
@@ -91,7 +94,76 @@ public sealed class CrmSession(ICrmStore store, TimeProvider clock, NekcaCrm.Cor
     {
         Screen = screen;
         ContactId = contactId;
+        if (screen != Screen.Tasks) { TaskId = null; NewTask = null; }
         Notify();
+    }
+
+    // ---------- the task board ----------
+
+    /// <summary>The task board's filters, kept while the window is open ("My tasks" at first).</summary>
+    public NekcaCrm.Core.Tasks.TaskFilter TaskFilter { get; set; } = new() { Mine = true };
+    /// <summary>Task details open as the large floating view instead of the side panel (while the window is open).</summary>
+    public bool TaskPanelExpanded { get; set; }
+    /// <summary>The task to open on the task board.</summary>
+    public Guid? TaskId { get; private set; }
+    /// <summary>"Make a task" from a call or contact: the new task form opens filled in with this.</summary>
+    public NekcaCrm.Core.Tasks.TaskDraft? NewTask { get; private set; }
+
+    public void ShowTask(Guid taskId)
+    {
+        Screen = Screen.Tasks;
+        ContactId = null;
+        TaskId = taskId;
+        NewTask = null;
+        Notify();
+    }
+
+    public void StartTask(NekcaCrm.Core.Tasks.TaskDraft draft)
+    {
+        Screen = Screen.Tasks;
+        ContactId = null;
+        TaskId = null;
+        NewTask = draft;
+        Notify();
+    }
+
+    /// <summary>The task board took the task or draft it was asked to open.</summary>
+    public void TaskOpened() { TaskId = null; NewTask = null; }
+
+    /// <summary>My open tasks that are overdue or due today (the header count and the banner).</summary>
+    public int TasksDueForMe { get; private set; }
+
+    /// <summary>Counts my due tasks again; raises <see cref="TasksRead"/> when the count changes.</summary>
+    public async Task CountTasksAsync()
+    {
+        try
+        {
+            var board = await Tasks.GetBoardAsync(Now.AddDays(-1));
+            var due = NekcaCrm.Core.Tasks.TaskRules.DueForMe(board, Me, Today).Count;
+            if (due == TasksDueForMe) return;
+            TasksDueForMe = due;
+        }
+        catch (CrmException) { return; }
+        TasksRead?.Invoke();
+    }
+
+    /// <summary>Raised when my due task count changes (the header and banner follow it).</summary>
+    public event Action? TasksRead;
+
+    public NekcaCrm.Core.Tasks.TaskPerson Person(Guid staffId) =>
+        Staff.FirstOrDefault(s => s.Id == staffId) is { } s ? NekcaCrm.Core.Tasks.TaskRules.Person(s) : new(staffId, "Unknown");
+
+    /// <summary>A task person's id in today's staff list (the List's people can get new ids; the email stays).</summary>
+    public Guid StaffIdOf(NekcaCrm.Core.Tasks.TaskPerson p) =>
+        Staff.FirstOrDefault(s => s.Id == p.Id)?.Id
+        ?? (p.Email is { Length: > 0 } e ? Staff.FirstOrDefault(s => string.Equals(s.Email, e, StringComparison.OrdinalIgnoreCase))?.Id : null)
+        ?? p.Id;
+
+    /// <summary>"Pat E." for a task's people.</summary>
+    public static string ShortName(NekcaCrm.Core.Tasks.TaskPerson p)
+    {
+        var parts = p.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length < 2 ? p.Name : $"{parts[0]} {parts[^1][0]}.";
     }
 
     public string StaffName(Guid id) => Staff.FirstOrDefault(s => s.Id == id)?.Name ?? "Unknown";

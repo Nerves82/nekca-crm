@@ -22,6 +22,8 @@ builder.Services.AddSingleton<ICrmStore>(fakeList
         listSettings.Load().UseExtras ? PreviewContacts(data) : null)
     : new InMemoryCrmStore(TimeProvider.System, data));
 builder.Services.AddSingleton<ICallExtrasDatabase>(new PreviewCallExtrasDatabase());
+// made-up tasks for the task board (in memory)
+builder.Services.AddSingleton<NekcaCrm.Core.Tasks.ITaskStore>(FakeTasks.Store(data, DateTimeOffset.Now));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(new HostInfo("preview"));
 builder.Services.AddScoped<CrmSession>();
