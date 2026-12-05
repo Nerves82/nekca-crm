@@ -215,6 +215,6 @@ lanes for everyone, filtered by program; everyone sees every task for now; subta
   shows how many of mine are due today or overdue, and a banner lists them on the other screens.
 - "Make a task" is in the "I want to..." menu on calls and contacts: the new task form opens filled in and linked. A
   contact page lists its tasks.
-- Stored in the `tasks` schema of the call extras database (Schema/002_tasks.sql, `SqlTaskStore`), DEV only. An admin
-  presses "Set up the tables" in Settings > Call log source once to add them. Without a database, tasks are kept in
-  memory and the board says so.
+- Stored in the `tasks` schema of the call extras database (Schema/002_tasks.sql, `SqlTaskStore`), DEV only, whether or
+  not the call log is on the List. An admin presses "Set up the tables" in Settings, "Call extras database" box, once to
+  add them. Without a database, tasks are kept in memory and the board says how to set one up.
