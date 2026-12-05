@@ -30,7 +30,11 @@ else
             <label>State <input @bind="state" maxlength="2" /></label>
             <label>ZIP <input @bind="zip" maxlength="10" /></label>
         </div>
-        @if (kind == ContactKind.Client)
+        @if (kind == ContactKind.Client && !Session.Store.ContactsHoldPrivateDetails)
+        {
+            <p class="note">Date of birth, SSN and household are asked for on the program's application (Fuel Intake), not here.</p>
+        }
+        else if (kind == ContactKind.Client)
         {
             <div class="row">
                 <label>Date of birth <input type="date" @bind="dob" /></label>
@@ -41,14 +45,29 @@ else
             <legend>Programs that can see this contact</legend>
             @foreach (var g in Session.Groups.Where(g => !g.Retired || groups.Contains(g.Id)))
             {
-                var allowed = Session.Me.IsAdmin || Session.Me.GroupIds.Contains(g.Id);
+                var allowed = Session.Me.IsAdmin || Session.Me.GroupIds.Contains(g.Id) || !Session.Store.ContactsHoldPrivateDetails;
                 <label class="check"><input type="checkbox" checked="@groups.Contains(g.Id)" disabled="@(!allowed)"
                     @onchange="e => Toggle(g.Id, (bool)e.Value!)" /> @g.Name</label>
             }
         </fieldset>
+        @if (matches.Count > 0)
+        {
+            <div class="maybe-same">
+                <p><strong>Already saved?</strong> These contacts have the same phone number or last name.</p>
+                <ul class="plain">
+                    @foreach (var m in matches)
+                    {
+                        <li class="row">
+                            <span><strong>@m.DisplayName</strong> <span class="sub-inline">@m.Kind · @Phone.Format(m.Phone)@(m.Address.Town.Length > 0 ? $" · {m.Address.Town}" : "")</span></span>
+                            <button @onclick="() => Session.Show(Screen.Contact, m.Id)">Open</button>
+                        </li>
+                    }
+                </ul>
+            </div>
+        }
         @if (error is not null) { <p class="problem">@error</p> }
         <div class="row">
-            <button class="primary" @onclick="Save">Save</button>
+            <button class="primary" @onclick="Save">@(matches.Count > 0 ? "Save as a new contact anyway" : "Save")</button>
             <button @onclick="Cancel">Cancel</button>
         </div>
     </div>
@@ -65,6 +84,9 @@ else
     private string? maskedSsn;
     private HashSet<Guid> groups = [];
     private string? error;
+    /// <summary>A new contact that may already be saved: shown once, then Save saves anyway.</summary>
+    private IReadOnlyList<Contact> matches = [];
+    private bool checkedMatches;
 
     protected override async Task OnInitializedAsync()
     {
@@ -103,6 +125,12 @@ else
         };
         try
         {
+            if (original is null && !checkedMatches)
+            {
+                checkedMatches = true;
+                matches = await Session.Store.FindPossibleMatchesAsync(Session.Me, c);
+                if (matches.Count > 0) { error = null; return; }
+            }
             var saved = await Session.Store.SaveContactAsync(Session.Me, c);
             Session.Show(Screen.Contact, saved.Id);
         }

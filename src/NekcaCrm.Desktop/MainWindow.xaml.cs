@@ -1,3 +1,4 @@
+using NekcaCrm.Core.Contacts;
 using System.Reflection;
 using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
@@ -35,7 +36,8 @@ public partial class MainWindow : Window
         var data = FakeCrmData.Generate(DateTimeOffset.Now);
         var own = new InMemoryCrmStore(TimeProvider.System, useList ? data with { Calls = [] } : data);
         // ... except the call log, which can live on a Microsoft List during the trial (Settings > Call log source)
-        ICrmStore store = useList ? new ListCallStore(own, lists.Connect(listSettings), listSettings, TimeProvider.System, lists, CallExtras(listSettings)) : own;
+        var (extras, contacts) = useList ? Database(listSettings) : (null, null);
+        ICrmStore store = useList ? new ListCallStore(own, lists.Connect(listSettings), listSettings, TimeProvider.System, lists, extras, contacts) : own;
         StartupLog.Write(useList ? "Call log: Microsoft List (trial)" : "Call log: the app's own data");
         services.AddSingleton(store);
         services.AddSingleton<CrmSession>();
@@ -65,22 +67,24 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Later notes, appointments and reminders go to the Azure SQL database in Settings, when one is set. A bad server name
-    /// leaves them in the phone log, and the startup log says why.
+    /// Later notes, appointments, reminders and saved contacts go to the Azure SQL database in Settings, when one is set
+    /// (contacts in Fuel Intake's client table, crm.Client). A bad server name leaves the notes in the phone log and the
+    /// contacts in the app, and the startup log says why.
     /// </summary>
-    private static ICallExtrasStore? CallExtras(CallListSettings settings)
+    private static (ICallExtrasStore? Extras, IContactStore? Contacts) Database(CallListSettings settings)
     {
-        if (!settings.UseExtras) return null;
+        if (!settings.UseExtras) return (null, null);
         try
         {
-            var store = new SqlCallExtrasStore(SqlDatabase.ConnectionString(settings.ExtrasServer, settings.ExtrasDatabase));
-            StartupLog.Write("Call extras: Azure SQL database");
-            return store;
+            var cs = SqlDatabase.ConnectionString(settings.ExtrasServer, settings.ExtrasDatabase);
+            StartupLog.Write("Call extras and contacts: Azure SQL database");
+            // only the DEV database is allowed for now (ConnectionString refuses PROD), so contacts saved are test data
+            return (new SqlCallExtrasStore(cs), new SqlContactStore(cs, testData: !SqlDatabase.IsProd(settings.ExtrasServer, settings.ExtrasDatabase)));
         }
         catch (CrmException ex)
         {
             StartupLog.Write("Call extras database not used: " + ex.Message);
-            return null;
+            return (null, null);
         }
     }
 

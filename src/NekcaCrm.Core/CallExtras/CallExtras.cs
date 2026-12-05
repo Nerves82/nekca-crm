@@ -32,6 +32,8 @@ public interface ICallExtrasStore
     Task<CallExtra> SetAppointmentAsync(string phoneLog, int itemId, int callNumber, Appointment? appointment, string byName, CancellationToken ct = default);
     /// <summary>Sets or (null) clears <paramref name="who"/>'s reminder on the call (one per person).</summary>
     Task<CallExtra> SetReminderAsync(string phoneLog, int itemId, int callNumber, string who, Reminder? reminder, CancellationToken ct = default);
+    /// <summary>Links the call to a saved contact (null: unlinks it). The phone log row keeps the caller's name and number as typed.</summary>
+    Task<CallExtra> SetContactAsync(string phoneLog, int itemId, int callNumber, Guid? contactId, string byName, CancellationToken ct = default);
 }
 
 /// <summary>Testing and setting up the call extras database from Settings (the host provides it; none in plain previews).</summary>
@@ -47,7 +49,9 @@ public interface ICallExtrasDatabase
 /// <param name="TablesVersion">The tables' version in the database (0: not set up).</param>
 /// <param name="LatestVersion">The version this app needs.</param>
 /// <param name="Message">What happened, in plain words.</param>
-public sealed record CallExtrasDatabaseCheck(bool Connected, int TablesVersion, int LatestVersion, string Message, string? SignedInAs = null)
+/// <param name="ContactsReady">Whether contacts can be saved in this database (Fuel Intake's client tables with contact kinds).</param>
+public sealed record CallExtrasDatabaseCheck(bool Connected, int TablesVersion, int LatestVersion, string Message, string? SignedInAs = null,
+    bool ContactsReady = false)
 {
     public bool Ok => Connected && TablesVersion >= LatestVersion;
 }
@@ -100,6 +104,12 @@ public sealed class InMemoryCallExtrasStore : ICallExtrasStore
         {
             Reminders = [.. x.Reminders.Where(r => !Same(r.For, who)), .. reminder is null ? [] : new[] { reminder with { For = who.Trim() } }],
         });
+    }
+
+    public async Task<CallExtra> SetContactAsync(string phoneLog, int itemId, int callNumber, Guid? contactId, string byName, CancellationToken ct = default)
+    {
+        await Ready(ct);
+        return Change(phoneLog, itemId, callNumber, x => x with { ContactId = contactId });
     }
 
     private CallExtra Change(string phoneLog, int itemId, int callNumber, Func<CallExtra, CallExtra> change)

@@ -81,6 +81,15 @@ public sealed class SqlCallExtrasStore(string connectionString, TimeProvider? cl
             await cmd.ExecuteNonQueryAsync(ct);
         }, ct);
 
+    public Task<CallExtra> SetContactAsync(string phoneLog, int itemId, int callNumber, Guid? contactId, string byName, CancellationToken ct = default) =>
+        Write(phoneLog, itemId, callNumber, byName, async (conn, tx, id) =>
+        {
+            await using var cmd = new SqlCommand("UPDATE calllog.CallExtra SET ContactId = @c WHERE Id = @x", conn, tx);
+            cmd.Parameters.Add("@x", SqlDbType.BigInt).Value = id;
+            cmd.Parameters.Add("@c", SqlDbType.UniqueIdentifier).Value = (object?)contactId ?? DBNull.Value;
+            await cmd.ExecuteNonQueryAsync(ct);
+        }, ct);
+
     /// <summary>Makes or touches the call's row (bumping its rowversion), runs <paramref name="change"/>, and reads the call back.</summary>
     private Task<CallExtra> Write(string phoneLog, int itemId, int callNumber, string by, Func<SqlConnection, SqlTransaction, long, Task> change, CancellationToken ct) =>
         Run(async conn =>
@@ -179,7 +188,9 @@ public sealed class SqlCallExtrasDatabase(Func<string, string, string>? connecti
             var message = version >= latest ? (setUp ? "The call extras tables are set up." : "Connected; the call extras tables are ready.")
                 : version == 0 ? "Connected, but the call extras tables aren't set up in this database yet. An admin can press \"Set up the tables\"."
                 : "Connected, but the call extras tables need an upgrade. An admin can press \"Set up the tables\".";
-            return new CallExtrasDatabaseCheck(true, version, latest, message, who);
+            var contacts = await SqlContactStore.ReadyAsync(conn, ct);
+            message += contacts ? " Contacts are saved here too." : " " + SqlContactStore.NotSetUp;
+            return new CallExtrasDatabaseCheck(true, version, latest, message, who, contacts);
         }
         catch (CrmException ex) { return new CallExtrasDatabaseCheck(false, 0, latest, ex.Message); }
         catch (SqlException ex) { return new CallExtrasDatabaseCheck(false, 0, latest, SqlConnections.Explain(ex)); }

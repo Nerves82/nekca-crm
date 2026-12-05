@@ -7,7 +7,7 @@ namespace NekcaCrm.Core.Storage;
 /// Keeps everything in memory, for previews and tests. Applies the same rules the web API will, so screens built on it
 /// behave the same against the real database. Holds fake data only.
 /// </summary>
-public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore
+public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore, IContactCache
 {
     private readonly object gate = new();
     private readonly List<StaffGroup> groups = [];
@@ -517,6 +517,31 @@ public sealed class InMemoryCrmStore(TimeProvider clock) : ICrmStore
                 .OrderByDescending(c => c.ReceivedAt).ToList();
             return Task.FromResult(list);
         }
+    }
+
+    public Task<IReadOnlyList<Contact>> FindPossibleMatchesAsync(StaffMember me, Contact draft)
+    {
+        lock (gate)
+            return Task.FromResult(Contacts.ContactMatching.Rank(ContactRules.Clean(draft), contacts.Values.Where(c => Access.CanSee(me, c))));
+    }
+
+    public Task<CallView> LinkCallerAsync(StaffMember me, Guid callId, Guid? contactId)
+    {
+        lock (gate)
+        {
+            var (i, c) = RequireCall(me, callId);
+            if (contactId is not { } id) throw new CrmException("A call here always has a caller; link it to another contact instead.");
+            var caller = Require(me, id);
+            c = c with { ContactId = caller.Id, UpdatedAt = Now };
+            calls[i] = c;
+            return Task.FromResult(new CallView(c, caller));
+        }
+    }
+
+    /// <summary>Keeps a copy of a contact that lives elsewhere (the shared contacts table), so its timeline and follow-ups work here.</summary>
+    public void Remember(Contact contact)
+    {
+        lock (gate) contacts[contact.Id] = contact;
     }
 
     private (int Index, Call Call) RequireCall(StaffMember me, Guid id)

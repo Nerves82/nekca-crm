@@ -1,3 +1,4 @@
+using NekcaCrm.Core.Contacts;
 using NekcaCrm.Core;
 using NekcaCrm.Core.CallExtras;
 using NekcaCrm.Core.Lists;
@@ -16,7 +17,8 @@ var listSettings = new PreviewListSettings(data, fakeList);
 builder.Services.AddSingleton<ICallListSettingsStore>(listSettings);
 builder.Services.AddSingleton<ICrmStore>(fakeList
     ? new ListCallStore(new InMemoryCrmStore(TimeProvider.System, data with { Calls = [] }), listSettings.Connect(listSettings.Load()), listSettings.Load(), TimeProvider.System, listSettings,
-        listSettings.Load().UseExtras ? new InMemoryCallExtrasStore { Delay = TimeSpan.FromSeconds(0.5) } : null)
+        listSettings.Load().UseExtras ? new InMemoryCallExtrasStore { Delay = TimeSpan.FromSeconds(0.5) } : null,
+        listSettings.Load().UseExtras ? PreviewContacts(data) : null)
     : new InMemoryCrmStore(TimeProvider.System, data));
 builder.Services.AddSingleton<ICallExtrasDatabase>(new PreviewCallExtrasDatabase());
 builder.Services.AddSingleton(TimeProvider.System);
@@ -29,6 +31,14 @@ app.UseAntiforgery();
 app.MapStaticAssets();
 app.MapRazorComponents<HostPage>().AddInteractiveServerRenderMode();
 app.Run();
+
+// the shared contacts table for the preview (in memory), with made-up contacts already in it, as Fuel Intake would have saved them
+static InMemoryContactStore PreviewContacts(FakeCrmData data)
+{
+    var store = new InMemoryContactStore { Delay = TimeSpan.FromSeconds(0.3) };
+    foreach (var c in data.Contacts.Take(40)) store.Add(c);
+    return store;
+}
 
 /// <summary>Call list settings for the preview: kept in memory, and "connecting" gives a pretend List.</summary>
 sealed class PreviewListSettings(FakeCrmData data, bool useList) : ICallListSettingsStore
@@ -84,6 +94,6 @@ sealed class PreviewListSettings(FakeCrmData data, bool useList) : ICallListSett
 sealed class PreviewCallExtrasDatabase : ICallExtrasDatabase
 {
     public Task<CallExtrasDatabaseCheck> CheckAsync(string server, string database, CancellationToken ct = default) =>
-        Task.FromResult(new CallExtrasDatabaseCheck(true, 1, 1, "Preview: there's no real database here; the call extras are kept in memory.", "Robin Frontdesk (preview)"));
+        Task.FromResult(new CallExtrasDatabaseCheck(true, 1, 1, "Preview: there's no real database here; the call extras and contacts are kept in memory.", "Robin Frontdesk (preview)", ContactsReady: true));
     public Task<CallExtrasDatabaseCheck> SetUpAsync(string server, string database, CancellationToken ct = default) => CheckAsync(server, database, ct);
 }
