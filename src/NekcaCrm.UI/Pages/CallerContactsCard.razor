@@ -14,8 +14,13 @@
     {
         <p class="note">Older calls are still loading. Wait for that to finish so every call is counted.</p>
     }
+    <label>Callers to do this time (newest first)
+        <input type="number" min="1" step="50" @bind="limit" disabled="@busy" class="short" />
+    </label>
+    <p class="note">A big call log takes a while, so it works in batches. Run it again to do the next batch: callers already done are skipped.</p>
     <div class="row">
-        <button disabled="@busy" @onclick="DryRun">@(busy && report is null && plan is null ? "Counting…" : "Dry run (changes nothing)")</button>
+        <button disabled="@busy" @onclick="DryRun">@(busy && plan is null ? "Counting…" : "Dry run (changes nothing)")</button>
+        @if (busy) { <button @onclick="Cancel" disabled="@(stop?.IsCancellationRequested ?? true)">Cancel</button> }
     </div>
     @if (progress is not null && busy) { <p class="note">@progress</p> }
     @if (problem is not null) { <p class="problem">@problem</p> }
@@ -31,6 +36,7 @@
             @if (p.NoName > 0) { <li class="info">@Count(p.NoName, "call") with no caller name (skipped)</li> }
             @if (p.NoPhone > 0) { <li class="info">@Count(p.NoPhone, "call") with no phone number (skipped: no way to tell callers apart)</li> }
             @if (p.NoDepartment > 0) { <li class="info">@Count(p.NoDepartment, "call") with no department (skipped)</li> }
+            @if (p.CallersLeft > 0) { <li class="info">@Count(p.CallersLeft, "older caller") left for the next batch</li> }
         </ul>
         @if (p.Callers.Count > 0)
         {
@@ -60,9 +66,10 @@
         <ul class="check-list">
             <li>Made @Count(r.ContactsMade, "contact")</li>
             <li>Linked @Count(r.CallsLinked, "call")</li>
+            @if (r.Stopped) { <li class="info">Cancelled part way. What's listed was done; run it again to carry on.</li> }
             @foreach (var x in r.Problems) { <li class="bad">@x</li> }
         </ul>
-        <p class="note">Run the dry run again any time; it only finds callers who still aren't contacts.</p>
+        <p class="note">@(left > 0 || r.Stopped ? "Press Dry run again for the next batch." : "Run the dry run again any time; it only finds callers who still aren't contacts.")</p>
     }
 </section>
 
@@ -71,6 +78,18 @@
     private CallerContactsReport? report;
     private bool busy, sure;
     private string? progress, problem;
+    private int limit = CallerContacts.DefaultLimit, left;
+    private CancellationTokenSource? stop;
+
+    private void Cancel() { stop?.Cancel(); progress = "Stopping after the current caller…"; }
+
+    private CancellationToken Start()
+    {
+        stop?.Dispose();
+        stop = new CancellationTokenSource();
+        busy = true; problem = null;
+        return stop.Token;
+    }
 
     private static string Count(int n, string what) => $"{n:N0} {what}{(n == 1 ? "" : "s")}";
 
@@ -78,8 +97,10 @@
 
     private async Task DryRun()
     {
-        busy = true; sure = false; plan = null; report = null; problem = null;
-        try { plan = await CallerContacts.PlanAsync(Session.Store, Session.Me, Progress); }
+        var ct = Start();
+        sure = false; plan = null; report = null;
+        try { plan = await CallerContacts.PlanAsync(Session.Store, Session.Me, Progress, ct, Math.Max(1, limit)); }
+        catch (OperationCanceledException) { problem = "Dry run cancelled. Nothing was changed."; }
         catch (CrmException ex) { problem = ex.Message; }
         finally { busy = false; }
     }
@@ -87,10 +108,11 @@
     private async Task Run()
     {
         if (plan is null || !sure) return;
-        busy = true; problem = null;
+        var ct = Start();
+        left = plan.CallersLeft;
         try
         {
-            report = await CallerContacts.RunAsync(Session.Store, Session.Me, plan, Progress);
+            report = await CallerContacts.RunAsync(Session.Store, Session.Me, plan, Progress, ct);
             plan = null; sure = false;
             Session.Notify();
         }

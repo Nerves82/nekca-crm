@@ -191,6 +191,9 @@ Steve asked for a Settings tool to make contacts from the call log, possibly to 
 - Callers who are likely the same as a saved contact (ContactMatching.LikelySame) get their calls linked, no new contact.
 - Calls with no phone, no name or no department are skipped and counted. Calls already linked are skipped, so running
   again makes nothing new. The phone log List is only read; the link lives in the call extras database.
+- Batches (Steve, Dec 5, 13,000 calls was too slow): "Callers to do this time" (default 200, newest callers first).
+  Callers already done drop out, so each run carries on where the last stopped; "N older callers left" shows what's
+  next. Cancel stops after the current caller and reports what was done.
 - PROD: the CRM still only uses the DEV database, so the tool can't make PROD contacts yet. Running it against the real
   phone log List would copy real caller names into DEV, which the hard rules forbid. Use it on DEV only with a test List.
   Historical PROD contacts need the CRM switched on for PROD first (Steve's decision).

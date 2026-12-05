@@ -10,7 +10,9 @@ namespace NekcaCrm.Core.Contacts;
 public sealed record PastCaller(Contact Draft, Contact? Existing, IReadOnlyList<Guid> CallIds);
 
 /// <summary>What "Make contacts from past callers" found (a dry run) or did.</summary>
-public sealed record CallerContactsPlan(int Calls, int AlreadyOnAContact, int NoPhone, int NoName, int NoDepartment, IReadOnlyList<PastCaller> Callers)
+/// <param name="CallersLeft">Callers past the limit, newest first: the next run picks them up.</param>
+public sealed record CallerContactsPlan(int Calls, int AlreadyOnAContact, int NoPhone, int NoName, int NoDepartment, IReadOnlyList<PastCaller> Callers,
+    int CallersLeft = 0)
 {
     public int NewContacts => Callers.Count(c => c.Existing is null);
     public int ExistingContacts => Callers.Count(c => c.Existing is not null);
@@ -18,7 +20,8 @@ public sealed record CallerContactsPlan(int Calls, int AlreadyOnAContact, int No
 }
 
 /// <summary>What a run did.</summary>
-public sealed record CallerContactsReport(int ContactsMade, int CallsLinked, IReadOnlyList<string> Problems);
+/// <param name="Stopped">Cancel was pressed: what is listed was done, the rest wasn't (run again to carry on).</param>
+public sealed record CallerContactsReport(int ContactsMade, int CallsLinked, IReadOnlyList<string> Problems, bool Stopped = false);
 
 /// <summary>
 /// Settings > "Make contacts from past callers" (Steve, Dec 2026: "scan and generate contacts from the call list ... to
@@ -61,7 +64,13 @@ public static class CallerContacts
             : $"{caller.FirstName.Trim()} {caller.LastName.Trim()}".Trim();
 
     /// <summary>Reads every call and works out what a run would do. Nothing is saved.</summary>
-    public static async Task<CallerContactsPlan> PlanAsync(ICrmStore store, StaffMember me, IProgress<string>? progress = null, CancellationToken ct = default)
+    /// <summary>The number of callers a run looks at unless the admin types another: a few minutes' work on a big call log.</summary>
+    public const int DefaultLimit = 200;
+
+    /// <param name="limit">At most this many callers (newest calls first); the rest are counted in CallersLeft for the
+    /// next run. Callers already done drop out, so each run carries on where the last one stopped. 0 or less: all.</param>
+    public static async Task<CallerContactsPlan> PlanAsync(ICrmStore store, StaffMember me, IProgress<string>? progress = null, CancellationToken ct = default,
+        int limit = 0)
     {
         if (!me.IsAdmin) throw new CrmException("Only an admin can make contacts from past callers.");
         progress?.Report("Reading the call log…");
@@ -81,21 +90,31 @@ public static class CallerContacts
             list.Add(v);
         }
 
-        var callers = new List<PastCaller>();
-        var n = 0;
+        // drafts first (no database work), newest caller first, so a limit takes the most recent callers
+        var drafts = new List<(Contact Draft, List<CallView> Calls)>();
         foreach (var list in groups.Values)
         {
-            ct.ThrowIfCancellationRequested();
-            if (++n % 25 == 0) progress?.Report($"Checking caller {n} of {groups.Count} against saved contacts…");
             var latest = list.OrderByDescending(v => v.Call.ReceivedAt).First();
             var draft = DraftFor(TypedName(latest.Caller), Phone.Normalize(latest.Caller.Phone), latest.Caller.Address.Town,
                 list.Select(v => v.Call.DepartmentId))!;
             if (draft.GroupIds.Count == 0) { noDept += list.Count; continue; }
+            drafts.Add((draft, list));
+        }
+        drafts = drafts.OrderByDescending(d => d.Calls.Max(v => v.Call.ReceivedAt)).ToList();
+        var take = limit > 0 ? Math.Min(limit, drafts.Count) : drafts.Count;
+
+        var callers = new List<PastCaller>();
+        var n = 0;
+        foreach (var (draft, list) in drafts.Take(take))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (++n % 10 == 0) progress?.Report($"Checking caller {n:N0} of {take:N0} against saved contacts…");
             var existing = (await store.FindPossibleMatchesAsync(me, draft)).FirstOrDefault(c => ContactMatching.LikelySame(draft, c));
             callers.Add(new PastCaller(draft, existing, list.OrderBy(v => v.Call.ReceivedAt).Select(v => v.Call.Id).ToList()));
         }
         return new CallerContactsPlan(calls.Count, linked, noPhone, noName, noDept,
-            callers.OrderBy(c => c.Existing is not null).ThenBy(c => c.Draft.DisplayName, StringComparer.OrdinalIgnoreCase).ToList());
+            callers.OrderBy(c => c.Existing is not null).ThenBy(c => c.Draft.DisplayName, StringComparer.OrdinalIgnoreCase).ToList(),
+            drafts.Count - take);
     }
 
     /// <summary>
@@ -110,8 +129,8 @@ public static class CallerContacts
         var problems = new List<string>();
         foreach (var caller in plan.Callers)
         {
-            ct.ThrowIfCancellationRequested();
-            progress?.Report($"Caller {++n} of {plan.Callers.Count}");
+            if (ct.IsCancellationRequested) return new CallerContactsReport(made, linked, problems, Stopped: true);
+            progress?.Report($"Caller {++n:N0} of {plan.Callers.Count:N0}");
             try
             {
                 // checked again now: someone may have saved them since the dry run
