@@ -1,7 +1,11 @@
 @inject CrmSession Session
 
 <h1>My follow-ups</h1>
-@if (items is null)
+@if (loadError is not null)
+{
+    <p class="problem">@loadError</p>
+}
+else if (items is null)
 {
     <p class="note">Loading…</p>
 }
@@ -35,7 +39,12 @@ else
 @code {
     private IReadOnlyList<(FollowUp FollowUp, Contact Contact)>? items;
 
-    protected override async Task OnInitializedAsync() => items = await Session.Store.GetMyFollowUpsAsync(Session.Me);
+    protected override async Task OnInitializedAsync()
+    {
+        try { items = await Session.Store.GetMyFollowUpsAsync(Session.Me); }
+        catch (CrmException ex) { loadError = ex.Message; }
+    }
+    private string? loadError;
 
     private async Task Complete(FollowUp f)
     {

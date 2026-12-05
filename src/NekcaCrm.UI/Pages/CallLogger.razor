@@ -179,7 +179,8 @@
     {
         caller = null;
         recent = [];
-        matches = await Session.Store.FindCallersAsync(Session.Me, phone);
+        try { matches = await Session.Store.FindCallersAsync(Session.Me, phone); }
+        catch (CrmException) { matches = []; } // looking up earlier callers is a help; the call can still be logged
         // a full number that belongs to one caller picks them straight away
         if (Phone.Normalize(phone) is { } full && matches.Count(m => m.Phone == full) == 1)
             await Pick(matches.First(m => m.Phone == full));
@@ -190,7 +191,8 @@
         caller = c;
         phone = Phone.Format(c.Phone);
         matches = [];
-        recent = await Session.Store.GetCallsForContactAsync(Session.Me, c.Id);
+        try { recent = await Session.Store.GetCallsForContactAsync(Session.Me, c.Id); }
+        catch (CrmException) { recent = []; }
     }
 
     private void NewCaller()

@@ -45,6 +45,14 @@ public partial class App : Application
     private void OnDispatcherError(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
         e.Handled = true;
+        // the CRM's own errors (database not reachable, tables out of date, ...) are meant for staff: say it, keep the app open
+        for (Exception? x = e.Exception; x is not null; x = x.InnerException)
+            if (x is NekcaCrm.Core.Storage.CrmException crm)
+            {
+                StartupLog.Write("Error shown to staff (app kept open)", e.Exception);
+                MessageBox.Show(crm.Message + $"\n\nDetails were saved to:\n{StartupLog.LogFile}", "NEKCA CRM", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
         ReportFatal("Unexpected error", e.Exception);
     }
 
