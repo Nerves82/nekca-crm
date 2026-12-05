@@ -1,0 +1,131 @@
+@* The standard control for choosing several things (Steve, Dec 2026): picks show as pills with an ×; "+ Add" opens a
+   searchable list, and clicking an item adds it as a pill. Enter picks the first match; Escape closes the list.
+   Optionally offers to make a new item from what's typed (OnCreate). *@
+
+<div class="pill-picker">
+    @foreach (var id in Selected)
+    {
+        var name = NameOf(id);
+        var locked = Options.FirstOrDefault(o => o.Id == id)?.Locked == true;
+        <span class="pill @(locked ? "locked" : "")" title="@(locked ? LockedTitle : null)">
+            @if (OnPillClick.HasDelegate)
+            {
+                <button type="button" class="pill-name" title="@PillClickTitle" @onclick="() => OnPillClick.InvokeAsync(id)">@name</button>
+            }
+            else
+            {
+                <span class="pill-name">@name</span>
+            }
+            @if (!locked && !Disabled)
+            {
+                <button type="button" class="pill-x" aria-label="@($"Remove {name}")" title="@($"Remove {name}")" @onclick="() => Remove(id)">×</button>
+            }
+        </span>
+    }
+    @if (Selected.Count == 0 && !open && EmptyText is { Length: > 0 }) { <span class="note none">@EmptyText</span> }
+    @if (!Disabled && (Max is null || Selected.Count < Max))
+    {
+        <button type="button" class="pill-add" aria-expanded="@open" @onclick="Toggle">+ @AddLabel</button>
+    }
+    @if (Max is not null && LimitNote is { Length: > 0 } why) { <span class="note limit-note" role="note">@why</span> }
+
+    @if (open)
+    {
+        <div class="pill-popover" role="dialog" aria-label="@AddLabel">
+            @* form="…" names no form, so Enter here picks an item instead of submitting a form around the picker *@
+            <input @ref="searchBox" form="pill-picker-no-form" placeholder="@Placeholder" aria-label="@Placeholder" autocomplete="off"
+                   @bind="search" @bind:event="oninput" @onkeydown="OnKey" @onkeydown:stopPropagation="true" />
+            @{
+                var offer = PillChoices.Offer(Options, Selected, search);
+                var newName = OnCreate.HasDelegate ? PillChoices.NewName(Options, search) : null;
+            }
+            <div class="pill-list">
+                @if (offer.Count == 0 && newName is null)
+                {
+                    <p class="note">@(search.Trim().Length > 0 ? $"Nothing matches \"{search.Trim()}\"." : NothingLeftText)</p>
+                }
+                @foreach (var (heading, items) in offer)
+                {
+                    @if (heading is not null) { <div class="group-title">@heading</div> }
+                    @foreach (var o in items)
+                    {
+                        <button type="button" class="pill-option" @onclick="() => Add(o.Id)">@o.Name</button>
+                    }
+                }
+                @if (newName is not null)
+                {
+                    <button type="button" class="pill-option new" @onclick="() => Create(newName)">+ @CreateLabel "@newName"</button>
+                }
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<Guid> Selected { get; set; } = [];
+    [Parameter] public EventCallback<IReadOnlyList<Guid>> SelectedChanged { get; set; }
+    /// <summary>Everything that can be picked, in the order to list it (sections in order of first appearance).</summary>
+    [Parameter] public IReadOnlyList<PillOption> Options { get; set; } = [];
+    /// <summary>A picked item's name (defaults to its option's name).</summary>
+    [Parameter] public Func<Guid, string>? Name { get; set; }
+    [Parameter] public string AddLabel { get; set; } = "Add";
+    [Parameter] public string Placeholder { get; set; } = "Type to search…";
+    [Parameter] public string? EmptyText { get; set; }
+    [Parameter] public string NothingLeftText { get; set; } = "Everything is already picked.";
+    /// <summary>At most this many (null: no limit). Already-picked extras stay until removed.</summary>
+    [Parameter] public int? Max { get; set; }
+    [Parameter] public string? LimitNote { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public string? LockedTitle { get; set; }
+    /// <summary>Clicking a pill's name (e.g. show everyone in that group).</summary>
+    [Parameter] public EventCallback<Guid> OnPillClick { get; set; }
+    [Parameter] public string? PillClickTitle { get; set; }
+    /// <summary>Offer "+ {CreateLabel} "typed name"" when the typed name is new; called with the name.</summary>
+    [Parameter] public EventCallback<string> OnCreate { get; set; }
+    [Parameter] public string CreateLabel { get; set; } = "New";
+
+    private bool open, focus;
+    private string search = "";
+    private ElementReference searchBox;
+
+    private string NameOf(Guid id) => Name?.Invoke(id) ?? Options.FirstOrDefault(o => o.Id == id)?.Name ?? "(unknown)";
+
+    private void Toggle()
+    {
+        open = !open;
+        search = "";
+        focus = open;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!focus) return;
+        focus = false;
+        try { await searchBox.FocusAsync(); } catch (InvalidOperationException) { }
+    }
+
+    private async Task OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") { open = false; return; }
+        if (e.Key != "Enter") return;
+        if (PillChoices.First(Options, Selected, search) is { } first) await Add(first.Id);
+        else if (OnCreate.HasDelegate && PillChoices.NewName(Options, search) is { } name) await Create(name);
+    }
+
+    private async Task Add(Guid id)
+    {
+        open = false;
+        search = "";
+        if (Max is { } max && Selected.Count >= max) return;
+        if (!Selected.Contains(id)) await SelectedChanged.InvokeAsync([.. Selected, id]);
+    }
+
+    private async Task Create(string name)
+    {
+        open = false;
+        search = "";
+        await OnCreate.InvokeAsync(name);
+    }
+
+    private Task Remove(Guid id) => SelectedChanged.InvokeAsync(Selected.Where(x => x != id).ToList());
+}
