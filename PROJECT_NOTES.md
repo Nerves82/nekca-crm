@@ -194,6 +194,8 @@ Steve asked for a Settings tool to make contacts from the call log, possibly to 
 - Batches (Steve, Dec 5, 13,000 calls was too slow): "Callers to do this time" (default 200, newest callers first).
   Callers already done drop out, so each run carries on where the last stopped; "N older callers left" shows what's
   next. Cancel stops after the current caller and reports what was done.
+- Progress (Steve, Dec 5): a bar with "N of M callers" and a percent under Dry run / Cancel, for both the dry run and
+  Make contacts; a moving bar while the call log is still being read (no count yet).
 - PROD: the CRM still only uses the DEV database, so the tool can't make PROD contacts yet. Running it against the real
   phone log List would copy real caller names into DEV, which the hard rules forbid. Use it on DEV only with a test List.
   Historical PROD contacts need the CRM switched on for PROD first (Steve's decision).

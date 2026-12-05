@@ -21,6 +21,12 @@ public sealed record CallerContactsPlan(int Calls, int AlreadyOnAContact, int No
 
 /// <summary>What a run did.</summary>
 /// <param name="Stopped">Cancel was pressed: what is listed was done, the rest wasn't (run again to carry on).</param>
+/// <summary>Where a dry run or run is up to, for the progress bar. Total 0: still reading the call log (no count yet).</summary>
+public sealed record CallerContactsProgress(string Step, int Done, int Total)
+{
+    public int Percent => Total <= 0 ? 0 : Math.Clamp(Done * 100 / Total, 0, 100);
+}
+
 public sealed record CallerContactsReport(int ContactsMade, int CallsLinked, IReadOnlyList<string> Problems, bool Stopped = false);
 
 /// <summary>
@@ -69,11 +75,11 @@ public static class CallerContacts
 
     /// <param name="limit">At most this many callers (newest calls first); the rest are counted in CallersLeft for the
     /// next run. Callers already done drop out, so each run carries on where the last one stopped. 0 or less: all.</param>
-    public static async Task<CallerContactsPlan> PlanAsync(ICrmStore store, StaffMember me, IProgress<string>? progress = null, CancellationToken ct = default,
+    public static async Task<CallerContactsPlan> PlanAsync(ICrmStore store, StaffMember me, IProgress<CallerContactsProgress>? progress = null, CancellationToken ct = default,
         int limit = 0)
     {
         if (!me.IsAdmin) throw new CrmException("Only an admin can make contacts from past callers.");
-        progress?.Report("Reading the call log…");
+        progress?.Report(new("Reading the call log", 0, 0));
         var calls = await store.GetBoardAsync(me, AllCalls);
         int linked = 0, noPhone = 0, noName = 0, noDept = 0;
         var groups = new Dictionary<string, List<CallView>>(StringComparer.OrdinalIgnoreCase);
@@ -108,10 +114,11 @@ public static class CallerContacts
         foreach (var (draft, list) in drafts.Take(take))
         {
             ct.ThrowIfCancellationRequested();
-            if (++n % 10 == 0) progress?.Report($"Checking caller {n:N0} of {take:N0} against saved contacts…");
+            progress?.Report(new("Checking callers against saved contacts", n++, take));
             var existing = (await store.FindPossibleMatchesAsync(me, draft)).FirstOrDefault(c => ContactMatching.LikelySame(draft, c));
             callers.Add(new PastCaller(draft, existing, list.OrderBy(v => v.Call.ReceivedAt).Select(v => v.Call.Id).ToList()));
         }
+        progress?.Report(new("Checking callers against saved contacts", take, take));
         return new CallerContactsPlan(calls.Count, linked, noPhone, noName, noDept,
             callers.OrderBy(c => c.Existing is not null).ThenBy(c => c.Draft.DisplayName, StringComparer.OrdinalIgnoreCase).ToList(),
             drafts.Count - take);
@@ -122,7 +129,7 @@ public static class CallerContacts
     /// listed and skipped; the rest carry on. Safe to run again.
     /// </summary>
     public static async Task<CallerContactsReport> RunAsync(ICrmStore store, StaffMember me, CallerContactsPlan plan,
-        IProgress<string>? progress = null, CancellationToken ct = default)
+        IProgress<CallerContactsProgress>? progress = null, CancellationToken ct = default)
     {
         if (!me.IsAdmin) throw new CrmException("Only an admin can make contacts from past callers.");
         int made = 0, linked = 0, n = 0;
@@ -130,7 +137,7 @@ public static class CallerContacts
         foreach (var caller in plan.Callers)
         {
             if (ct.IsCancellationRequested) return new CallerContactsReport(made, linked, problems, Stopped: true);
-            progress?.Report($"Caller {++n:N0} of {plan.Callers.Count:N0}");
+            progress?.Report(new("Making contacts", n++, plan.Callers.Count));
             try
             {
                 // checked again now: someone may have saved them since the dry run
@@ -155,6 +162,7 @@ public static class CallerContacts
                 problems.Add($"{caller.Draft.DisplayName}: {ex.Message}");
             }
         }
+        progress?.Report(new("Making contacts", plan.Callers.Count, plan.Callers.Count));
         return new CallerContactsReport(made, linked, problems);
     }
 }

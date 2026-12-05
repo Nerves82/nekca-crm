@@ -22,7 +22,19 @@
         <button disabled="@busy" @onclick="DryRun">@(busy && plan is null ? "Counting…" : "Dry run (changes nothing)")</button>
         @if (busy) { <button @onclick="Cancel" disabled="@(stop?.IsCancellationRequested ?? true)">Cancel</button> }
     </div>
-    @if (progress is not null && busy) { <p class="note">@progress</p> }
+    @if (busy && progress is { } pr)
+    {
+        <div class="cc-progress" role="status">
+            <div class="cc-bar @(pr.Total == 0 ? "waiting" : "")" role="progressbar" aria-valuemin="0" aria-valuemax="@pr.Total" aria-valuenow="@pr.Done">
+                <span style="width: @(pr.Total == 0 ? 100 : pr.Percent)%"></span>
+            </div>
+            <span class="cc-count">
+                @if (stopping) { <text>Stopping after the current caller…</text> }
+                else if (pr.Total == 0) { <text>@pr.Step…</text> }
+                else { <text>@pr.Step: <strong>@pr.Done.ToString("N0") of @Count(pr.Total, "caller")</strong> (@pr.Percent%)</text> }
+            </span>
+        </div>
+    }
     @if (problem is not null) { <p class="problem">@problem</p> }
 
     @if (plan is { } p && report is null)
@@ -77,23 +89,25 @@
     private CallerContactsPlan? plan;
     private CallerContactsReport? report;
     private bool busy, sure;
-    private string? progress, problem;
+    private string? problem;
+    private CallerContactsProgress? progress;
+    private bool stopping;
     private int limit = CallerContacts.DefaultLimit, left;
     private CancellationTokenSource? stop;
 
-    private void Cancel() { stop?.Cancel(); progress = "Stopping after the current caller…"; }
+    private void Cancel() { stop?.Cancel(); stopping = true; }
 
     private CancellationToken Start()
     {
         stop?.Dispose();
         stop = new CancellationTokenSource();
-        busy = true; problem = null;
+        busy = true; problem = null; stopping = false; progress = null;
         return stop.Token;
     }
 
     private static string Count(int n, string what) => $"{n:N0} {what}{(n == 1 ? "" : "s")}";
 
-    private IProgress<string> Progress => new Progress<string>(s => { progress = s; InvokeAsync(StateHasChanged); });
+    private IProgress<CallerContactsProgress> Progress => new Progress<CallerContactsProgress>(x => { progress = x; InvokeAsync(StateHasChanged); });
 
     private async Task DryRun()
     {
